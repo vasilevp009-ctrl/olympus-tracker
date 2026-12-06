@@ -35,9 +35,11 @@ class ScreenCaptureService : Service() {
     private var analysisCount = 0L
     private var errorCount = 0L
     private var spinCount = 0L
+    private var totalSpins = 0L
 
     private var lastUpdate = 0L
     private var lastAnalysis = 0L
+    private var lastPublish = 0L
     private var spinStartedAt = 0L
 
     private var spinActive = false
@@ -47,12 +49,11 @@ class ScreenCaptureService : Service() {
     private var candidateState = "НЕ ОПРЕДЕЛЕНО"
 
     private var stableFrames = 0
-
     private var redPercent = 0
     private var whitePercent = 0
 
-    private var lastError = ""
     private var lastEvent = "Запуск захвата"
+    private var lastError = ""
 
     private val regionX = 0.50f
     private val regionY = 0.656f
@@ -61,19 +62,42 @@ class ScreenCaptureService : Service() {
     private val redThreshold = 12
     private val whiteThreshold = 15
 
-    private val logFile: File
-        get() = File(filesDir, "capture_log.txt")
+    private val livePrefs by lazy {
+        getSharedPreferences(
+            "olympus_live",
+            MODE_PRIVATE
+        )
+    }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private val autoPrefs by lazy {
+        getSharedPreferences(
+            "olympus_auto",
+            MODE_PRIVATE
+        )
+    }
+
+    private val logFile: File
+        get() = File(
+            filesDir,
+            "capture_log.txt"
+        )
+
+    override fun onBind(
+        intent: Intent?
+    ): IBinder? = null
 
     override fun onCreate() {
 
         super.onCreate()
 
-        workerThread = HandlerThread("OlympusAnalysis")
+        workerThread =
+            HandlerThread("OlympusAnalysis")
+
         workerThread.start()
 
-        worker = Handler(workerThread.looper)
+        worker = Handler(
+            workerThread.looper
+        )
 
         val channel = NotificationChannel(
             "screen_capture",
@@ -91,7 +115,7 @@ class ScreenCaptureService : Service() {
         try {
 
             val time = SimpleDateFormat(
-                "HH:mm:ss.SSS",
+                "dd.MM.yyyy HH:mm:ss.SSS",
                 Locale.US
             ).format(Date())
 
@@ -120,20 +144,112 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun sendDiagnostics() {
+    private fun publishLiveData(
+        force: Boolean = false
+    ) {
+
+        val now =
+            SystemClock.elapsedRealtime()
+
+        if (
+            !force &&
+            now - lastPublish < 500L
+        ) {
+            return
+        }
+
+        lastPublish = now
+
+        livePrefs.edit()
+
+            .putLong(
+                "revision",
+                SystemClock.elapsedRealtimeNanos()
+            )
+
+            .putLong("updatedAt", now)
+            .putString("state", gameState)
+            .putLong("frames", frameCount)
+            .putLong("analysis", analysisCount)
+            .putLong("errors", errorCount)
+            .putLong("spins", spinCount)
+            .putLong("totalSpins", totalSpins)
+            .putInt("red", redPercent)
+            .putInt("white", whitePercent)
+
+            .putLong("bonuses", 0L)
+            .putInt("freeSpins", 0)
+            .putInt("extraSpins", 0)
+            .putBoolean("bonusActive", false)
+
+            .putString("lastEvent", lastEvent)
+
+            .putBoolean(
+                "running",
+                !stopping
+            )
+
+            .apply()
 
         sendBroadcast(
 
-            Intent("com.olympus.tracker.DIAGNOSTICS")
+            Intent(
+                "com.olympus.tracker.DIAGNOSTICS"
+            )
+
                 .setPackage(packageName)
                 .putExtra("state", gameState)
                 .putExtra("frames", frameCount)
-                .putExtra("red", redPercent)
-                .putExtra("white", whitePercent)
                 .putExtra("analysis", analysisCount)
                 .putExtra("errors", errorCount)
                 .putExtra("spins", spinCount)
+                .putExtra("totalSpins", totalSpins)
+                .putExtra("red", redPercent)
+                .putExtra("white", whitePercent)
+                .putExtra("bonuses", 0L)
+                .putExtra("freeSpins", 0)
+                .putExtra("extraSpins", 0)
+                .putExtra("bonusActive", false)
         )
+    }
+
+    private fun saveDetectedSpin(
+        duration: Long
+    ) {
+
+        spinCount++
+        totalSpins++
+
+        autoPrefs.edit()
+
+            .putLong(
+                "totalSpins",
+                totalSpins
+            )
+
+            .putLong(
+                "lastSpinTime",
+                System.currentTimeMillis()
+            )
+
+            .putLong(
+                "lastSpinDuration",
+                duration
+            )
+
+            .apply()
+
+        lastEvent =
+            "Спин №$spinCount завершён"
+
+        writeLog(
+            "SPIN_END | " +
+            "SESSION=$spinCount | " +
+            "TOTAL=$totalSpins | " +
+            "DURATION=${duration}ms"
+        )
+
+        publishLiveData(true)
     }
 
     private fun createNotification(
@@ -145,34 +261,40 @@ class ScreenCaptureService : Service() {
             this,
             ScreenCaptureService::class.java
         ).apply {
-
             action = "STOP"
         }
 
-        val stopAction = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE or
-                PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val stopAction =
+            PendingIntent.getService(
+                this,
+                1,
+                stopIntent,
+                PendingIntent.FLAG_IMMUTABLE or
+                    PendingIntent.FLAG_UPDATE_CURRENT
+            )
 
         val builder = Notification.Builder(
             this,
             "screen_capture"
         )
+
             .setContentTitle(
                 "Olympus Tracker | Спины: $spinCount"
             )
+
             .setContentText(message)
+
             .setSmallIcon(
                 android.R.drawable.ic_menu_camera
             )
+
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+
             .setVisibility(
                 Notification.VISIBILITY_SECRET
             )
+
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "Остановить",
@@ -184,10 +306,13 @@ class ScreenCaptureService : Service() {
             builder.setStyle(
 
                 Notification.BigPictureStyle()
+
                     .bigPicture(preview)
+
                     .setBigContentTitle(
                         "Спины: $spinCount | $gameState"
                     )
+
                     .setSummaryText(message)
             )
 
@@ -247,22 +372,19 @@ class ScreenCaptureService : Service() {
         val cropHeight =
             (bottom - top).coerceAtLeast(1)
 
-        val previewWidth = 320
-        val previewHeight = 320
+        val size = 320
 
-        val pixels = IntArray(
-            previewWidth * previewHeight
-        )
+        val pixels = IntArray(size * size)
 
-        for (y in 0 until previewHeight) {
+        for (y in 0 until size) {
 
             val sourceY =
-                top + y * cropHeight / previewHeight
+                top + y * cropHeight / size
 
-            for (x in 0 until previewWidth) {
+            for (x in 0 until size) {
 
                 val sourceX =
-                    left + x * cropWidth / previewWidth
+                    left + x * cropWidth / size
 
                 val offset =
                     sourceY * plane.rowStride +
@@ -279,31 +401,31 @@ class ScreenCaptureService : Service() {
                     val b =
                         buffer.get(offset + 2).toInt() and 255
 
-                    pixels[y * previewWidth + x] =
+                    pixels[y * size + x] =
                         Color.rgb(r, g, b)
 
                 } else {
 
-                    pixels[y * previewWidth + x] =
+                    pixels[y * size + x] =
                         Color.BLACK
                 }
             }
         }
 
         val bitmap = Bitmap.createBitmap(
-            previewWidth,
-            previewHeight,
+            size,
+            size,
             Bitmap.Config.ARGB_8888
         )
 
         bitmap.setPixels(
             pixels,
             0,
-            previewWidth,
+            size,
             0,
             0,
-            previewWidth,
-            previewHeight
+            size,
+            size
         )
 
         val canvas = Canvas(bitmap)
@@ -314,19 +436,19 @@ class ScreenCaptureService : Service() {
 
         val cx =
             (centerX - left).toFloat() /
-                cropWidth * previewWidth
+                cropWidth * size
 
         val cy =
             (centerY - top).toFloat() /
-                cropHeight * previewHeight
+                cropHeight * size
 
         val rx =
             radius.toFloat() /
-                cropWidth * previewWidth
+                cropWidth * size
 
         val ry =
             radius.toFloat() /
-                cropHeight * previewHeight
+                cropHeight * size
 
         paint.color = Color.GREEN
         paint.style = Paint.Style.STROKE
@@ -350,7 +472,7 @@ class ScreenCaptureService : Service() {
         canvas.drawRect(
             0f,
             0f,
-            previewWidth.toFloat(),
+            size.toFloat(),
             48f,
             paint
         )
@@ -381,6 +503,20 @@ class ScreenCaptureService : Service() {
         now: Long
     ) {
 
+        if (
+            spinActive &&
+            now - spinStartedAt > 120000L
+        ) {
+
+            spinActive = false
+            armed = false
+
+            lastEvent =
+                "Вращение сброшено"
+
+            writeLog("SPIN_TIMEOUT")
+        }
+
         if (detected == candidateState) {
 
             stableFrames =
@@ -397,7 +533,9 @@ class ScreenCaptureService : Service() {
             if (detected == "ОЖИДАНИЕ") 4
             else 2
 
-        if (stableFrames < requiredFrames) {
+        if (
+            stableFrames < requiredFrames
+        ) {
             return
         }
 
@@ -422,18 +560,11 @@ class ScreenCaptureService : Service() {
 
                     spinActive = false
 
-                    if (duration in 300L..120000L) {
+                    if (
+                        duration in 300L..120000L
+                    ) {
 
-                        spinCount++
-
-                        lastEvent =
-                            "Спин №$spinCount завершён"
-
-                        writeLog(
-                            "SPIN_END | " +
-                            "COUNT=$spinCount | " +
-                            "DURATION=${duration}ms"
-                        )
+                        saveDetectedSpin(duration)
 
                     } else {
 
@@ -467,19 +598,6 @@ class ScreenCaptureService : Service() {
                     )
                 }
             }
-        }
-
-        if (
-            spinActive &&
-            now - spinStartedAt > 120000L
-        ) {
-
-            spinActive = false
-            armed = false
-
-            lastEvent = "Вращение сброшено"
-
-            writeLog("SPIN_TIMEOUT")
         }
     }
 
@@ -533,7 +651,9 @@ class ScreenCaptureService : Service() {
                     y * plane.rowStride +
                     x * plane.pixelStride
 
-                if (offset + 2 >= buffer.limit()) {
+                if (
+                    offset + 2 >= buffer.limit()
+                ) {
                     continue
                 }
 
@@ -574,6 +694,7 @@ class ScreenCaptureService : Service() {
         }
 
         redPercent = red * 100 / total
+
         whitePercent = white * 100 / total
 
         analysisCount++
@@ -595,7 +716,9 @@ class ScreenCaptureService : Service() {
         processState(detected, now)
     }
 
-    private fun registerError(e: Exception) {
+    private fun registerError(
+        e: Exception
+    ) {
 
         errorCount++
 
@@ -628,7 +751,9 @@ class ScreenCaptureService : Service() {
                 val now =
                     SystemClock.elapsedRealtime()
 
-                if (now - lastAnalysis >= 100L) {
+                if (
+                    now - lastAnalysis >= 100L
+                ) {
 
                     lastAnalysis = now
 
@@ -640,16 +765,20 @@ class ScreenCaptureService : Service() {
 
                         registerError(e)
 
-                        gameState = "ОШИБКА АНАЛИЗА"
+                        gameState =
+                            "ОШИБКА АНАЛИЗА"
+
                         stableFrames = 0
                         spinActive = false
                         armed = false
                     }
 
-                    sendDiagnostics()
+                    publishLiveData()
                 }
 
-                if (now - lastUpdate >= 1000L) {
+                if (
+                    now - lastUpdate >= 1000L
+                ) {
 
                     lastUpdate = now
 
@@ -692,7 +821,7 @@ class ScreenCaptureService : Service() {
                 spinActive = false
                 armed = false
 
-                sendDiagnostics()
+                publishLiveData(true)
             }
         }
     }
@@ -710,7 +839,10 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        if (projection != null || stopping) {
+        if (
+            projection != null ||
+            stopping
+        ) {
 
             return START_NOT_STICKY
         }
@@ -722,7 +854,9 @@ class ScreenCaptureService : Service() {
 
         @Suppress("DEPRECATION")
         val data =
-            intent?.getParcelableExtra<Intent>("data")
+            intent?.getParcelableExtra<Intent>(
+                "data"
+            )
 
         if (
             resultCode != Activity.RESULT_OK ||
@@ -739,8 +873,15 @@ class ScreenCaptureService : Service() {
         errorCount = 0L
         spinCount = 0L
 
+        totalSpins =
+            autoPrefs.getLong(
+                "totalSpins",
+                0L
+            )
+
         lastUpdate = 0L
         lastAnalysis = 0L
+        lastPublish = 0L
         spinStartedAt = 0L
 
         spinActive = false
@@ -761,15 +902,19 @@ class ScreenCaptureService : Service() {
 
         try {
 
-            val notification = createNotification(
-                "Запуск захвата экрана..."
-            )
+            val notification =
+                createNotification(
+                    "Запуск захвата экрана..."
+                )
 
             if (Build.VERSION.SDK_INT >= 29) {
 
                 startForeground(
+
                     1001,
+
                     notification,
+
                     ServiceInfo
                         .FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 )
@@ -782,14 +927,16 @@ class ScreenCaptureService : Service() {
                 )
             }
 
-            val manager = getSystemService(
-                MediaProjectionManager::class.java
-            )
+            val manager =
+                getSystemService(
+                    MediaProjectionManager::class.java
+                )
 
-            projection = manager.getMediaProjection(
-                resultCode,
-                data
-            )
+            projection =
+                manager.getMediaProjection(
+                    resultCode,
+                    data
+                )
 
             projection?.registerCallback(
 
@@ -804,7 +951,8 @@ class ScreenCaptureService : Service() {
                 mainHandler
             )
 
-            val metrics = resources.displayMetrics
+            val metrics =
+                resources.displayMetrics
 
             reader = ImageReader.newInstance(
                 metrics.widthPixels,
@@ -823,17 +971,26 @@ class ScreenCaptureService : Service() {
                 worker
             )
 
-            display = projection?.createVirtualDisplay(
-                "OlympusCapture",
-                metrics.widthPixels,
-                metrics.heightPixels,
-                metrics.densityDpi,
-                DisplayManager
-                    .VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader?.surface,
-                null,
-                worker
-            )
+            display =
+                projection?.createVirtualDisplay(
+
+                    "OlympusCapture",
+
+                    metrics.widthPixels,
+
+                    metrics.heightPixels,
+
+                    metrics.densityDpi,
+
+                    DisplayManager
+                        .VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+
+                    reader?.surface,
+
+                    null,
+
+                    worker
+                )
 
             if (display == null) {
 
@@ -842,13 +999,15 @@ class ScreenCaptureService : Service() {
                 )
             }
 
+            publishLiveData(true)
+
         } catch (e: Exception) {
 
             registerError(e)
 
             gameState = "ОШИБКА ЗАХВАТА"
 
-            sendDiagnostics()
+            publishLiveData(true)
 
             stopSelf()
         }
@@ -881,16 +1040,18 @@ class ScreenCaptureService : Service() {
             writeLog(
                 "SESSION_END | " +
                 "SPINS=$spinCount | " +
+                "TOTAL=$totalSpins | " +
                 "FRAMES=$frameCount | " +
                 "ERRORS=$errorCount"
             )
 
-            gameState = "ЗАХВАТ ОСТАНОВЛЕН"
+            gameState =
+                "ЗАХВАТ ОСТАНОВЛЕН"
 
             redPercent = 0
             whitePercent = 0
 
-            sendDiagnostics()
+            publishLiveData(true)
 
             workerThread.quitSafely()
         }
