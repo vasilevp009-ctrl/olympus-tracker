@@ -49,6 +49,18 @@ class ScreenCaptureService : Service() {
         ).createNotificationChannel(channel)
     }
 
+    private fun sendDiagnostics() {
+
+        sendBroadcast(
+            Intent("com.olympus.tracker.DIAGNOSTICS")
+                .setPackage(packageName)
+                .putExtra("state", gameState)
+                .putExtra("frames", frameCount)
+                .putExtra("red", redPercent)
+                .putExtra("white", whitePercent)
+        )
+    }
+
     private fun createNotification(
         message: String,
         preview: Bitmap? = null
@@ -216,7 +228,14 @@ class ScreenCaptureService : Service() {
         }
 
         if (total == 0) {
+
             gameState = "НЕ ОПРЕДЕЛЕНО"
+            candidateState = "НЕ ОПРЕДЕЛЕНО"
+            stableFrames = 0
+
+            redPercent = 0
+            whitePercent = 0
+
             return
         }
 
@@ -239,7 +258,8 @@ class ScreenCaptureService : Service() {
 
         if (detected == candidateState) {
 
-            stableFrames++
+            stableFrames = (stableFrames + 1)
+                .coerceAtMost(3)
 
         } else {
 
@@ -381,6 +401,8 @@ class ScreenCaptureService : Service() {
                                 lastAnalysis = now
 
                                 analyzeButton(image)
+
+                                sendDiagnostics()
                             }
 
                             if (now - lastUpdate >= 1000L) {
@@ -457,8 +479,16 @@ class ScreenCaptureService : Service() {
         reader?.close()
         reader = null
 
-        projection?.stop()
+        val oldProjection = projection
         projection = null
+        oldProjection?.stop()
+
+        gameState = "ЗАХВАТ ОСТАНОВЛЕН"
+
+        redPercent = 0
+        whitePercent = 0
+
+        sendDiagnostics()
 
         stopForeground(STOP_FOREGROUND_REMOVE)
 
