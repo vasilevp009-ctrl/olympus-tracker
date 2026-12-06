@@ -24,6 +24,23 @@ jobs:
         with:
           gradle-version: 9.6.0
 
+      - name: Download OCR language models
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/rus.traineddata \
+            -o app/src/main/assets/tessdata/rus.traineddata
+
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata \
+            -o app/src/main/assets/tessdata/eng.traineddata
+
+          test -s app/src/main/assets/tessdata/rus.traineddata
+          test -s app/src/main/assets/tessdata/eng.traineddata
+
+          ls -lh app/src/main/assets/tessdata
+
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
 
