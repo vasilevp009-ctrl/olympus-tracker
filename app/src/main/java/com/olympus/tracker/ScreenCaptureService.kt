@@ -3,9 +3,12 @@ package com.olympus.tracker
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -39,7 +42,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun createNotification(
-        message: String
+        message: String,
+        preview: Bitmap? = null
     ): Notification {
 
         val stopIntent = Intent(
@@ -56,7 +60,7 @@ class ScreenCaptureService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        return Notification.Builder(
+        val builder = Notification.Builder(
             this, "screen_capture"
         )
             .setContentTitle("Olympus Tracker")
@@ -64,12 +68,108 @@ class ScreenCaptureService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 "Остановить",
                 stopAction
             )
-            .build()
+
+        if (preview != null) {
+            builder.setStyle(
+                Notification.BigPictureStyle()
+                    .bigPicture(preview)
+                    .setBigContentTitle("Диагностика захвата")
+                    .setSummaryText(message)
+            )
+        }
+
+        return builder.build()
+    }
+
+    private fun createPreview(image: Image): Bitmap {
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+
+        val width = image.width
+        val height = image.height
+
+        val previewWidth = 240
+
+        val previewHeight =
+            (height.toFloat() / width * previewWidth)
+                .toInt().coerceAtLeast(1)
+
+        val pixels = IntArray(
+            previewWidth * previewHeight
+        )
+
+        for (y in 0 until previewHeight) {
+
+            val sourceY = y * height / previewHeight
+
+            for (x in 0 until previewWidth) {
+
+                val sourceX = x * width / previewWidth
+
+                val offset =
+                    sourceY * rowStride +
+                    sourceX * pixelStride
+
+                if (offset + 2 < buffer.limit()) {
+
+                    val r = buffer.get(offset).toInt() and 255
+                    val g = buffer.get(offset + 1).toInt() and 255
+                    val b = buffer.get(offset + 2).toInt() and 255
+
+                    pixels[y * previewWidth + x] =
+                        Color.rgb(r, g, b)
+                }
+            }
+        }
+
+        return Bitmap.createBitmap(
+            pixels,
+            previewWidth,
+            previewHeight,
+            Bitmap.Config.ARGB_8888
+        )
+    }
+
+    private fun blackPercentage(bitmap: Bitmap): Int {
+
+        val pixels = IntArray(
+            bitmap.width * bitmap.height
+        )
+
+        bitmap.getPixels(
+            pixels,
+            0,
+            bitmap.width,
+            0,
+            0,
+            bitmap.width,
+            bitmap.height
+        )
+
+        var blackPixels = 0
+
+        for (pixel in pixels) {
+
+            if (
+                Color.red(pixel) < 15 &&
+                Color.green(pixel) < 15 &&
+                Color.blue(pixel) < 15
+            ) {
+                blackPixels++
+            }
+        }
+
+        return blackPixels * 100 / pixels.size
     }
 
     override fun onStartCommand(
@@ -156,19 +256,27 @@ class ScreenCaptureService : Service() {
 
                             val now = SystemClock.elapsedRealtime()
 
-                            if (now - lastUpdate >= 1000L) {
+                            if (now - lastUpdate >= 2000L) {
 
                                 lastUpdate = now
 
+                                val preview = createPreview(image)
+
+                                val black = blackPercentage(preview)
+
                                 val message =
                                     "Кадры: $frameCount | " +
-                                    "${image.width} x ${image.height}"
+                                    "${image.width} x ${image.height} | " +
+                                    "Чёрный: $black%"
 
                                 getSystemService(
                                     NotificationManager::class.java
                                 ).notify(
                                     1001,
-                                    createNotification(message)
+                                    createNotification(
+                                        message,
+                                        preview
+                                    )
                                 )
                             }
                         }
