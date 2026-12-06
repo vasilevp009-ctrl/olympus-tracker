@@ -67,17 +67,11 @@ class ScreenCaptureService : Service() {
     private val whiteThreshold = 15
 
     private val livePrefs by lazy {
-        getSharedPreferences(
-            "olympus_live",
-            MODE_PRIVATE
-        )
+        getSharedPreferences("olympus_live", MODE_PRIVATE)
     }
 
     private val autoPrefs by lazy {
-        getSharedPreferences(
-            "olympus_auto",
-            MODE_PRIVATE
-        )
+        getSharedPreferences("olympus_auto", MODE_PRIVATE)
     }
 
     private val logFile: File
@@ -103,6 +97,7 @@ class ScreenCaptureService : Service() {
         ).createNotificationChannel(channel)
     }
 
+    @Synchronized
     private fun writeLog(message: String) {
         try {
             val time = SimpleDateFormat(
@@ -124,9 +119,7 @@ class ScreenCaptureService : Service() {
 
         } catch (e: Exception) {
             android.util.Log.e(
-                "OlympusCapture",
-                "Log error",
-                e
+                "OlympusCapture", "Log error", e
             )
         }
     }
@@ -140,9 +133,7 @@ class ScreenCaptureService : Service() {
         )
 
         android.util.Log.e(
-            "OlympusStorage",
-            "Database error",
-            e
+            "OlympusStorage", "Database error", e
         )
     }
 
@@ -150,7 +141,6 @@ class ScreenCaptureService : Service() {
         try {
             val database = SessionStorage(this)
             storage = database
-
             sessionId = database.startSession("unknown")
 
             writeLog(
@@ -330,8 +320,7 @@ class ScreenCaptureService : Service() {
         )
 
         val builder = Notification.Builder(
-            this,
-            "screen_capture"
+            this, "screen_capture"
         )
             .setContentTitle(
                 "Olympus Tracker | Спины: $spinCount"
@@ -442,19 +431,11 @@ class ScreenCaptureService : Service() {
         }
 
         val bitmap = Bitmap.createBitmap(
-            size,
-            size,
-            Bitmap.Config.ARGB_8888
+            size, size, Bitmap.Config.ARGB_8888
         )
 
         bitmap.setPixels(
-            pixels,
-            0,
-            size,
-            0,
-            0,
-            size,
-            size
+            pixels, 0, size, 0, 0, size, size
         )
 
         val canvas = Canvas(bitmap)
@@ -492,11 +473,7 @@ class ScreenCaptureService : Service() {
         paint.color = Color.BLACK
 
         canvas.drawRect(
-            0f,
-            0f,
-            size.toFloat(),
-            48f,
-            paint
+            0f, 0f, size.toFloat(), 48f, paint
         )
 
         paint.color = Color.WHITE
@@ -505,16 +482,12 @@ class ScreenCaptureService : Service() {
 
         canvas.drawText(
             "SPINS: $spinCount",
-            8f,
-            19f,
-            paint
+            8f, 19f, paint
         )
 
         canvas.drawText(
             "R: $redPercent%   W: $whitePercent%",
-            8f,
-            39f,
-            paint
+            8f, 39f, paint
         )
 
         return bitmap
@@ -736,6 +709,19 @@ class ScreenCaptureService : Service() {
 
                 frameCount++
 
+                if (frameCount == 1L) {
+
+                    writeLog(
+                        "FIRST_FRAME | " +
+                        "WIDTH=${image.width} | " +
+                        "HEIGHT=${image.height}"
+                    )
+
+                    lastEvent = "Первый кадр получен"
+
+                    publishLiveData(true)
+                }
+
                 val now = SystemClock.elapsedRealtime()
 
                 if (now - lastAnalysis >= 100L) {
@@ -780,8 +766,7 @@ class ScreenCaptureService : Service() {
                         ).notify(
                             1001,
                             createNotification(
-                                message,
-                                preview
+                                message, preview
                             )
                         )
                     }
@@ -800,6 +785,32 @@ class ScreenCaptureService : Service() {
 
                 publishLiveData(true)
             }
+        }
+    }
+
+    private val firstFrameCheck = Runnable {
+
+        if (!stopping && frameCount == 0L) {
+
+            lastEvent = "Первый кадр не получен"
+
+            writeLog(
+                "NO_FRAMES | " +
+                "DISPLAY_CREATED=${display != null} | " +
+                "READER_CREATED=${reader != null}"
+            )
+
+            publishLiveData(true)
+
+            getSystemService(
+                NotificationManager::class.java
+            ).notify(
+                1001,
+                createNotification(
+                    "Нет входящих кадров. " +
+                    "Проверь журнал диагностики."
+                )
+            )
         }
     }
 
@@ -832,6 +843,7 @@ class ScreenCaptureService : Service() {
             resultCode != Activity.RESULT_OK ||
             data == null
         ) {
+            writeLog("CAPTURE_PERMISSION_MISSING")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -846,8 +858,7 @@ class ScreenCaptureService : Service() {
         storageErrors = 0L
 
         totalSpins = autoPrefs.getLong(
-            "totalSpins",
-            0L
+            "totalSpins", 0L
         )
 
         lastUpdate = 0L
@@ -888,24 +899,32 @@ class ScreenCaptureService : Service() {
             } else {
 
                 startForeground(
-                    1001,
-                    notification
+                    1001, notification
                 )
             }
+
+            writeLog("FOREGROUND_STARTED")
 
             val manager = getSystemService(
                 MediaProjectionManager::class.java
             )
 
-            projection = manager.getMediaProjection(
-                resultCode,
-                data
-            )
+            val activeProjection =
+                manager.getMediaProjection(
+                    resultCode, data
+                ) ?: throw IllegalStateException(
+                    "MediaProjection недоступен"
+                )
 
-            projection?.registerCallback(
+            projection = activeProjection
+
+            writeLog("PROJECTION_CREATED")
+
+            activeProjection.registerCallback(
                 object : MediaProjection.Callback() {
 
                     override fun onStop() {
+                        writeLog("PROJECTION_STOPPED")
                         stopSelf()
                     }
                 },
@@ -914,21 +933,55 @@ class ScreenCaptureService : Service() {
 
             val metrics = resources.displayMetrics
 
-            reader = ImageReader.newInstance(
-                metrics.widthPixels,
-                metrics.heightPixels,
+            val width = metrics.widthPixels
+            val height = metrics.heightPixels
+            val density = metrics.densityDpi
+
+            writeLog(
+                "CAPTURE_SIZE | " +
+                "WIDTH=$width | " +
+                "HEIGHT=$height | " +
+                "DPI=$density"
+            )
+
+            val activeReader = ImageReader.newInstance(
+                width,
+                height,
                 PixelFormat.RGBA_8888,
                 2
             )
 
-            display = projection?.createVirtualDisplay(
+            reader = activeReader
+
+            writeLog("IMAGE_READER_CREATED")
+
+            worker.post {
+
+                if (!stopping) {
+
+                    startStoredSession()
+
+                    publishLiveData(true)
+                }
+            }
+
+            activeReader.setOnImageAvailableListener(
+                { source ->
+                    processFrame(source)
+                },
+                worker
+            )
+
+            writeLog("IMAGE_LISTENER_REGISTERED")
+
+            display = activeProjection.createVirtualDisplay(
                 "OlympusCapture",
-                metrics.widthPixels,
-                metrics.heightPixels,
-                metrics.densityDpi,
+                width,
+                height,
+                density,
                 DisplayManager
                     .VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader?.surface,
+                activeReader.surface,
                 null,
                 worker
             )
@@ -939,25 +992,12 @@ class ScreenCaptureService : Service() {
                 )
             }
 
-            worker.post {
+            writeLog("VIRTUAL_DISPLAY_CREATED")
 
-                if (!stopping) {
-
-                    startStoredSession()
-
-                    if (!stopping) {
-
-                        reader?.setOnImageAvailableListener(
-                            { source ->
-                                processFrame(source)
-                            },
-                            worker
-                        )
-
-                        publishLiveData(true)
-                    }
-                }
-            }
+            worker.postDelayed(
+                firstFrameCheck,
+                5000L
+            )
 
         } catch (e: Exception) {
 
@@ -977,9 +1017,10 @@ class ScreenCaptureService : Service() {
 
         stopping = true
 
+        worker.removeCallbacks(firstFrameCheck)
+
         reader?.setOnImageAvailableListener(
-            null,
-            null
+            null, null
         )
 
         display?.release()
