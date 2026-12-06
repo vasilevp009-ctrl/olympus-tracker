@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
 }
@@ -14,4 +13,8 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+}
+
+dependencies {
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
 }
