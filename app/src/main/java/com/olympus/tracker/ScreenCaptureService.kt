@@ -3,9 +3,7 @@ package com.olympus.tracker
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.PixelFormat
+import android.graphics.*
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -20,9 +18,18 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
 
-    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var workerThread: HandlerThread
+    private lateinit var worker: Handler
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var stopping = false
 
     private var frameCount = 0L
+    private var analysisCount = 0L
+    private var errorCount = 0L
+
     private var lastUpdate = 0L
     private var lastAnalysis = 0L
 
@@ -32,11 +39,23 @@ class ScreenCaptureService : Service() {
 
     private var redPercent = 0
     private var whitePercent = 0
+    private var blackPercent = 0
+
+    private var lastError = ""
+
+    private val regionX = 0.50f
+    private val regionY = 0.656f
+    private val regionRadius = 0.065f
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+
+        workerThread = HandlerThread("OlympusAnalysis")
+        workerThread.start()
+
+        worker = Handler(workerThread.looper)
 
         val channel = NotificationChannel(
             "screen_capture",
@@ -58,6 +77,9 @@ class ScreenCaptureService : Service() {
                 .putExtra("frames", frameCount)
                 .putExtra("red", redPercent)
                 .putExtra("white", whitePercent)
+                .putExtra("analysis", analysisCount)
+                .putExtra("errors", errorCount)
+                .putExtra("black", blackPercent)
         )
     }
 
@@ -67,7 +89,8 @@ class ScreenCaptureService : Service() {
     ): Notification {
 
         val stopIntent = Intent(
-            this, ScreenCaptureService::class.java
+            this,
+            ScreenCaptureService::class.java
         ).apply {
             action = "STOP"
         }
@@ -81,7 +104,8 @@ class ScreenCaptureService : Service() {
         )
 
         val builder = Notification.Builder(
-            this, "screen_capture"
+            this,
+            "screen_capture"
         )
             .setContentTitle("Olympus Tracker")
             .setContentText(message)
@@ -96,11 +120,19 @@ class ScreenCaptureService : Service() {
             )
 
         if (preview != null) {
+
             builder.setStyle(
                 Notification.BigPictureStyle()
                     .bigPicture(preview)
                     .setBigContentTitle(gameState)
                     .setSummaryText(message)
+            )
+
+        } else {
+
+            builder.setStyle(
+                Notification.BigTextStyle()
+                    .bigText(message)
             )
         }
 
@@ -118,7 +150,7 @@ class ScreenCaptureService : Service() {
         val width = image.width
         val height = image.height
 
-        val previewWidth = 240
+        val previewWidth = 320
 
         val previewHeight =
             (height.toFloat() / width * previewWidth)
@@ -127,6 +159,8 @@ class ScreenCaptureService : Service() {
         val pixels = IntArray(
             previewWidth * previewHeight
         )
+
+        var blackPixels = 0
 
         for (y in 0 until previewHeight) {
 
@@ -142,22 +176,102 @@ class ScreenCaptureService : Service() {
 
                 if (offset + 2 < buffer.limit()) {
 
-                    val r = buffer.get(offset).toInt() and 255
-                    val g = buffer.get(offset + 1).toInt() and 255
-                    val b = buffer.get(offset + 2).toInt() and 255
+                    val r =
+                        buffer.get(offset).toInt() and 255
+
+                    val g =
+                        buffer.get(offset + 1).toInt() and 255
+
+                    val b =
+                        buffer.get(offset + 2).toInt() and 255
 
                     pixels[y * previewWidth + x] =
                         Color.rgb(r, g, b)
+
+                    if (r < 15 && g < 15 && b < 15) {
+                        blackPixels++
+                    }
+
+                } else {
+
+                    pixels[y * previewWidth + x] =
+                        Color.BLACK
+
+                    blackPixels++
                 }
             }
         }
 
-        return Bitmap.createBitmap(
-            pixels,
+        blackPercent =
+            blackPixels * 100 / pixels.size
+
+        val bitmap = Bitmap.createBitmap(
             previewWidth,
             previewHeight,
             Bitmap.Config.ARGB_8888
         )
+
+        bitmap.setPixels(
+            pixels,
+            0,
+            previewWidth,
+            0,
+            0,
+            previewWidth,
+            previewHeight
+        )
+
+        val canvas = Canvas(bitmap)
+
+        val paint = Paint(
+            Paint.ANTI_ALIAS_FLAG
+        ).apply {
+
+            color = Color.GREEN
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+
+        val cx = previewWidth * regionX
+        val cy = previewHeight * regionY
+        val radius = previewWidth * regionRadius
+
+        canvas.drawCircle(
+            cx,
+            cy,
+            radius,
+            paint
+        )
+
+        canvas.drawLine(
+            cx - 6,
+            cy,
+            cx + 6,
+            cy,
+            paint
+        )
+
+        canvas.drawLine(
+            cx,
+            cy - 6,
+            cx,
+            cy + 6,
+            paint
+        )
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.GREEN
+        paint.textSize = 12f
+        paint.typeface = Typeface.DEFAULT_BOLD
+
+        canvas.drawText(
+            "ANALYSIS",
+            (cx - radius).coerceAtLeast(0f),
+            (cy - radius - 5).coerceAtLeast(12f),
+            paint
+        )
+
+        return bitmap
     }
 
     private fun analyzeButton(image: Image) {
@@ -168,11 +282,15 @@ class ScreenCaptureService : Service() {
         val width = image.width
         val height = image.height
 
-        val centerX = (width * 0.50f).toInt()
-        val centerY = (height * 0.656f).toInt()
+        val centerX =
+            (width * regionX).toInt()
 
-        val radius = (width * 0.065f)
-            .toInt().coerceAtLeast(1)
+        val centerY =
+            (height * regionY).toInt()
+
+        val radius =
+            (width * regionRadius)
+                .toInt().coerceAtLeast(1)
 
         var red = 0
         var white = 0
@@ -182,14 +300,18 @@ class ScreenCaptureService : Service() {
 
             for (dx in -radius..radius step 3) {
 
-                if (dx * dx + dy * dy > radius * radius) {
+                if (
+                    dx * dx + dy * dy >
+                    radius * radius
+                ) {
                     continue
                 }
 
                 val x = centerX + dx
                 val y = centerY + dy
 
-                if (x !in 0 until width ||
+                if (
+                    x !in 0 until width ||
                     y !in 0 until height
                 ) {
                     continue
@@ -203,9 +325,14 @@ class ScreenCaptureService : Service() {
                     continue
                 }
 
-                val r = buffer.get(offset).toInt() and 255
-                val g = buffer.get(offset + 1).toInt() and 255
-                val b = buffer.get(offset + 2).toInt() and 255
+                val r =
+                    buffer.get(offset).toInt() and 255
+
+                val g =
+                    buffer.get(offset + 1).toInt() and 255
+
+                val b =
+                    buffer.get(offset + 2).toInt() and 255
 
                 total++
 
@@ -229,17 +356,20 @@ class ScreenCaptureService : Service() {
 
         if (total == 0) {
 
-            gameState = "НЕ ОПРЕДЕЛЕНО"
+            gameState = "НЕТ ДАННЫХ"
             candidateState = "НЕ ОПРЕДЕЛЕНО"
-            stableFrames = 0
 
+            stableFrames = 0
             redPercent = 0
             whitePercent = 0
 
-            return
+            throw IllegalStateException(
+                "Область анализа пуста"
+            )
         }
 
         redPercent = red * 100 / total
+
         whitePercent = white * 100 / total
 
         val detected = when {
@@ -258,8 +388,8 @@ class ScreenCaptureService : Service() {
 
         if (detected == candidateState) {
 
-            stableFrames = (stableFrames + 1)
-                .coerceAtMost(3)
+            stableFrames =
+                (stableFrames + 1).coerceAtMost(3)
 
         } else {
 
@@ -270,38 +400,110 @@ class ScreenCaptureService : Service() {
         if (stableFrames >= 3) {
             gameState = candidateState
         }
+
+        analysisCount++
     }
 
-    private fun blackPercentage(bitmap: Bitmap): Int {
+    private fun registerError(e: Exception) {
 
-        val pixels = IntArray(
-            bitmap.width * bitmap.height
+        errorCount++
+
+        lastError =
+            e.message ?: e.javaClass.simpleName
+
+        android.util.Log.e(
+            "OlympusCapture",
+            "Processing error",
+            e
         )
+    }
 
-        bitmap.getPixels(
-            pixels,
-            0,
-            bitmap.width,
-            0,
-            0,
-            bitmap.width,
-            bitmap.height
-        )
+    private fun processFrame(source: ImageReader) {
 
-        var blackPixels = 0
+        if (stopping) return
 
-        for (pixel in pixels) {
+        try {
 
-            if (
-                Color.red(pixel) < 15 &&
-                Color.green(pixel) < 15 &&
-                Color.blue(pixel) < 15
-            ) {
-                blackPixels++
+            source.acquireLatestImage()?.use { image ->
+
+                frameCount++
+
+                val now =
+                    SystemClock.elapsedRealtime()
+
+                if (now - lastAnalysis >= 150L) {
+
+                    lastAnalysis = now
+
+                    try {
+
+                        analyzeButton(image)
+
+                    } catch (e: Exception) {
+
+                        registerError(e)
+
+                        gameState = "ОШИБКА АНАЛИЗА"
+                        stableFrames = 0
+                    }
+
+                    sendDiagnostics()
+                }
+
+                if (now - lastUpdate >= 1000L) {
+
+                    lastUpdate = now
+
+                    try {
+
+                        val preview =
+                            createPreview(image)
+
+                        val message =
+                            "$gameState | " +
+                            "Кадры: $frameCount | " +
+                            "Анализ: $analysisCount | " +
+                            "R: $redPercent% | " +
+                            "W: $whitePercent% | " +
+                            "Чёрный: $blackPercent% | " +
+                            "Ошибки: $errorCount" +
+                            if (lastError.isNotBlank()) {
+                                " | $lastError"
+                            } else {
+                                ""
+                            }
+
+                        if (!stopping) {
+
+                            getSystemService(
+                                NotificationManager::class.java
+                            ).notify(
+                                1001,
+                                createNotification(
+                                    message,
+                                    preview
+                                )
+                            )
+                        }
+
+                    } catch (e: Exception) {
+
+                        registerError(e)
+                    }
+                }
+            }
+
+        } catch (e: Exception) {
+
+            if (!stopping) {
+
+                registerError(e)
+
+                gameState = "ОШИБКА КАДРА"
+
+                sendDiagnostics()
             }
         }
-
-        return blackPixels * 100 / pixels.size
     }
 
     override fun onStartCommand(
@@ -311,11 +513,14 @@ class ScreenCaptureService : Service() {
     ): Int {
 
         if (intent?.action == "STOP") {
+
             stopSelf()
+
             return START_NOT_STICKY
         }
 
-        if (projection != null) {
+        if (projection != null || stopping) {
+
             return START_NOT_STICKY
         }
 
@@ -325,38 +530,58 @@ class ScreenCaptureService : Service() {
         ) ?: Activity.RESULT_CANCELED
 
         @Suppress("DEPRECATION")
-        val data = intent?.getParcelableExtra<Intent>("data")
+        val data =
+            intent?.getParcelableExtra<Intent>("data")
 
-        if (resultCode != Activity.RESULT_OK || data == null) {
+        if (
+            resultCode != Activity.RESULT_OK ||
+            data == null
+        ) {
+
             stopSelf()
+
             return START_NOT_STICKY
         }
 
         frameCount = 0L
+        analysisCount = 0L
+        errorCount = 0L
+
         lastUpdate = 0L
         lastAnalysis = 0L
 
         gameState = "НЕ ОПРЕДЕЛЕНО"
         candidateState = "НЕ ОПРЕДЕЛЕНО"
+
         stableFrames = 0
 
         redPercent = 0
         whitePercent = 0
+        blackPercent = 0
+
+        lastError = ""
 
         try {
 
             val notification = createNotification(
-                "Ожидание кадров экрана..."
+                "Запуск диагностического захвата..."
             )
 
             if (Build.VERSION.SDK_INT >= 29) {
+
                 startForeground(
                     1001,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    ServiceInfo
+                        .FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 )
+
             } else {
-                startForeground(1001, notification)
+
+                startForeground(
+                    1001,
+                    notification
+                )
             }
 
             val manager = getSystemService(
@@ -364,16 +589,21 @@ class ScreenCaptureService : Service() {
             )
 
             projection = manager.getMediaProjection(
-                resultCode, data
+                resultCode,
+                data
             )
 
             projection?.registerCallback(
+
                 object : MediaProjection.Callback() {
+
                     override fun onStop() {
+
                         stopSelf()
                     }
                 },
-                handler
+
+                mainHandler
             )
 
             val metrics = resources.displayMetrics
@@ -386,62 +616,13 @@ class ScreenCaptureService : Service() {
             )
 
             reader?.setOnImageAvailableListener(
+
                 { source ->
 
-                    try {
-
-                        source.acquireLatestImage()?.use { image ->
-
-                            frameCount++
-
-                            val now = SystemClock.elapsedRealtime()
-
-                            if (now - lastAnalysis >= 150L) {
-
-                                lastAnalysis = now
-
-                                analyzeButton(image)
-
-                                sendDiagnostics()
-                            }
-
-                            if (now - lastUpdate >= 1000L) {
-
-                                lastUpdate = now
-
-                                val preview = createPreview(image)
-
-                                val black = blackPercentage(preview)
-
-                                val message =
-                                    "$gameState | " +
-                                    "Кадры: $frameCount | " +
-                                    "R: $redPercent% | " +
-                                    "W: $whitePercent% | " +
-                                    "Чёрный: $black%"
-
-                                getSystemService(
-                                    NotificationManager::class.java
-                                ).notify(
-                                    1001,
-                                    createNotification(
-                                        message,
-                                        preview
-                                    )
-                                )
-                            }
-                        }
-
-                    } catch (e: Exception) {
-
-                        android.util.Log.e(
-                            "OlympusCapture",
-                            "Frame error",
-                            e
-                        )
-                    }
+                    processFrame(source)
                 },
-                handler
+
+                worker
             )
 
             display = projection?.createVirtualDisplay(
@@ -449,19 +630,27 @@ class ScreenCaptureService : Service() {
                 metrics.widthPixels,
                 metrics.heightPixels,
                 metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                DisplayManager
+                    .VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader?.surface,
                 null,
-                handler
+                worker
             )
+
+            if (display == null) {
+
+                throw IllegalStateException(
+                    "Не удалось создать виртуальный экран"
+                )
+            }
 
         } catch (e: Exception) {
 
-            android.util.Log.e(
-                "OlympusCapture",
-                "Capture error",
-                e
-            )
+            registerError(e)
+
+            gameState = "ОШИБКА ЗАХВАТА"
+
+            sendDiagnostics()
 
             stopSelf()
         }
@@ -471,26 +660,39 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
 
-        reader?.setOnImageAvailableListener(null, null)
+        stopping = true
+
+        reader?.setOnImageAvailableListener(
+            null,
+            null
+        )
 
         display?.release()
         display = null
 
-        reader?.close()
-        reader = null
-
         val oldProjection = projection
         projection = null
+
         oldProjection?.stop()
 
-        gameState = "ЗАХВАТ ОСТАНОВЛЕН"
+        worker.post {
 
-        redPercent = 0
-        whitePercent = 0
+            reader?.close()
+            reader = null
 
-        sendDiagnostics()
+            gameState = "ЗАХВАТ ОСТАНОВЛЕН"
 
-        stopForeground(STOP_FOREGROUND_REMOVE)
+            redPercent = 0
+            whitePercent = 0
+
+            sendDiagnostics()
+
+            workerThread.quitSafely()
+        }
+
+        stopForeground(
+            STOP_FOREGROUND_REMOVE
+        )
 
         super.onDestroy()
     }
