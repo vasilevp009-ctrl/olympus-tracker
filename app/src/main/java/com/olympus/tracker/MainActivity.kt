@@ -1,7 +1,6 @@
 package com.olympus.tracker
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -10,8 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -46,7 +43,6 @@ class MainActivity : Activity() {
     private val bonuses = mutableListOf<Bonus>()
 
     private var page = "Обзор"
-
     private lateinit var content: LinearLayout
 
     private val gold = Color.rgb(239, 190, 83)
@@ -93,35 +89,24 @@ class MainActivity : Activity() {
 
     private val updateTask =
         object : Runnable {
-
             override fun run() {
-
                 updateAutomaticStats()
-
-                handler.postDelayed(
-                    this,
-                    500L
-                )
+                handler.postDelayed(this, 500L)
             }
         }
 
     override fun onCreate(
         savedInstanceState: Bundle?
     ) {
-
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = dark
         window.navigationBarColor = dark
-
         window.decorView.systemUiVisibility = 0
 
         if (Build.VERSION.SDK_INT >= 30) {
-
             window.setDecorFitsSystemWindows(false)
-
         } else {
-
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -129,37 +114,27 @@ class MainActivity : Activity() {
         }
 
         loadData()
-
         showApp()
     }
 
     override fun onResume() {
-
         super.onResume()
-
         handler.removeCallbacks(updateTask)
-
         updateAutomaticStats()
-
         handler.post(updateTask)
     }
 
     override fun onPause() {
-
         handler.removeCallbacks(updateTask)
-
         super.onPause()
     }
 
     override fun onDestroy() {
-
         handler.removeCallbacks(updateTask)
-
         super.onDestroy()
     }
 
     private fun dp(v: Int): Int {
-
         return (
             v * resources.displayMetrics.density
         ).toInt()
@@ -170,15 +145,11 @@ class MainActivity : Activity() {
         radius: Int = 16,
         stroke: Int = 0
     ): GradientDrawable {
-
         return GradientDrawable().apply {
-
             setColor(color)
-
             cornerRadius = dp(radius).toFloat()
 
             if (stroke != 0) {
-
                 setStroke(dp(1), stroke)
             }
         }
@@ -190,16 +161,12 @@ class MainActivity : Activity() {
         color: Int = white,
         bold: Boolean = false
     ): TextView {
-
         return TextView(this).apply {
-
             text = value
             textSize = size
-
             setTextColor(color)
 
             if (bold) {
-
                 typeface = Typeface.DEFAULT_BOLD
             }
 
@@ -215,17 +182,11 @@ class MainActivity : Activity() {
     private fun field(
         hint: String
     ): EditText {
-
         return EditText(this).apply {
-
             this.hint = hint
-
             textSize = 15f
-
             setSingleLine(true)
-
             setTextColor(white)
-
             setHintTextColor(muted)
 
             setPadding(
@@ -247,15 +208,10 @@ class MainActivity : Activity() {
         text: String,
         action: () -> Unit
     ): Button {
-
         return Button(this).apply {
-
             this.text = text
-
             textSize = 13f
-
             setTextColor(white)
-
             isAllCaps = false
 
             background = background(
@@ -278,7 +234,6 @@ class MainActivity : Activity() {
     }
 
     private fun section(text: String) {
-
         content.addView(
             label(
                 text,
@@ -296,7 +251,6 @@ class MainActivity : Activity() {
     ): LinearLayout {
 
         val box = LinearLayout(this).apply {
-
             orientation = LinearLayout.VERTICAL
 
             background = background(
@@ -324,7 +278,6 @@ class MainActivity : Activity() {
         )
 
         if (subtitle.isNotBlank()) {
-
             box.addView(
                 label(subtitle, 11f, muted)
             )
@@ -339,22 +292,17 @@ class MainActivity : Activity() {
     ) {
 
         val row = LinearLayout(this).apply {
-
             orientation = LinearLayout.HORIZONTAL
         }
 
         listOf(first, second).forEach {
-
             row.addView(
-
                 it,
-
                 LinearLayout.LayoutParams(
                     0,
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f
                 ).apply {
-
                     setMargins(
                         dp(3),
                         0,
@@ -453,26 +401,17 @@ class MainActivity : Activity() {
             "Последнее событие: $event"
 
         stateView?.text = when {
-
             active -> "● $state"
-
             running -> "● Нет новых данных"
-
             else -> "● Захват остановлен"
         }
 
         stateView?.setTextColor(
-
             when {
-
                 !running -> muted
-
                 !active -> red
-
                 state == "ОЖИДАНИЕ" -> green
-
                 state == "ВРАЩЕНИЕ" -> red
-
                 else -> gold
             }
         )
@@ -499,7 +438,6 @@ class MainActivity : Activity() {
             sessionCard.getChildAt(1) as TextView
 
         totalView?.setTextColor(green)
-
         sessionView?.setTextColor(green)
 
         metricRow(
@@ -570,9 +508,7 @@ class MainActivity : Activity() {
             errorsView,
             eventView
         ).forEach {
-
             it?.let { view ->
-
                 panel.addView(view)
             }
         }
@@ -580,7 +516,6 @@ class MainActivity : Activity() {
         content.addView(panel)
 
         content.addView(
-
             label(
                 "Автоматические спины пока учитываются отдельно. " +
                 "Ставки, выплаты и бонусы автоматически не распознаются.",
@@ -602,11 +537,9 @@ class MainActivity : Activity() {
         ) {
 
             requestPermissions(
-
                 arrayOf(
                     android.Manifest.permission.POST_NOTIFICATIONS
                 ),
-
                 701
             )
 
@@ -624,29 +557,20 @@ class MainActivity : Activity() {
             )
 
         startActivityForResult(
-
             manager.createScreenCaptureIntent(),
-
             702
         )
     }
 
     override fun onRequestPermissionsResult(
-
         requestCode: Int,
-
         permissions: Array<out String>,
-
         grantResults: IntArray
-
     ) {
 
         super.onRequestPermissionsResult(
-
             requestCode,
-
             permissions,
-
             grantResults
         )
 
@@ -656,11 +580,8 @@ class MainActivity : Activity() {
                 grantResults.firstOrNull() ==
                 PackageManager.PERMISSION_GRANTED
             ) {
-
                 openCaptureConsent()
-
             } else {
-
                 Toast.makeText(
                     this,
                     "Разреши уведомления",
@@ -671,13 +592,9 @@ class MainActivity : Activity() {
     }
 
     override fun onActivityResult(
-
         requestCode: Int,
-
         resultCode: Int,
-
         data: Intent?
-
     ) {
 
         super.onActivityResult(
@@ -703,11 +620,8 @@ class MainActivity : Activity() {
         }
 
         val serviceIntent = Intent(
-
             this,
-
             ScreenCaptureService::class.java
-
         ).apply {
 
             putExtra(
@@ -724,13 +638,10 @@ class MainActivity : Activity() {
         try {
 
             if (Build.VERSION.SDK_INT >= 26) {
-
                 startForegroundService(
                     serviceIntent
                 )
-
             } else {
-
                 startService(
                     serviceIntent
                 )
@@ -760,7 +671,6 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
 
             orientation = LinearLayout.VERTICAL
-
             setBackgroundColor(dark)
 
             setPadding(
@@ -772,7 +682,6 @@ class MainActivity : Activity() {
         }
 
         root.setOnApplyWindowInsetsListener {
-
             view, insets ->
 
             val left: Int
@@ -783,7 +692,6 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 30) {
 
                 val safe = insets.getInsets(
-
                     WindowInsets.Type.systemBars() or
                     WindowInsets.Type.displayCutout() or
                     WindowInsets.Type.ime()
@@ -803,13 +711,9 @@ class MainActivity : Activity() {
             }
 
             view.setPadding(
-
                 dp(12) + left,
-
                 dp(8) + top,
-
                 dp(12) + right,
-
                 dp(8) + bottom
             )
 
@@ -817,52 +721,38 @@ class MainActivity : Activity() {
         }
 
         val scroll = ScrollView(this).apply {
-
             isFillViewport = true
-
             clipToPadding = false
         }
 
         content = LinearLayout(this).apply {
-
             orientation = LinearLayout.VERTICAL
         }
 
         scroll.addView(content)
 
         root.addView(
-
             scroll,
-
             LinearLayout.LayoutParams(
-
                 LinearLayout.LayoutParams.MATCH_PARENT,
-
                 0,
-
                 1f
             )
         )
 
         setContentView(root)
-
         root.requestApplyInsets()
 
         when (page) {
-
             "Обзор" -> overview()
-
             "Спины" -> spinPage()
-
             "Бонусы" -> bonusPage()
-
             "Журнал" -> logPage()
         }
 
         val footer = LinearLayout(this).apply {
 
             orientation = LinearLayout.HORIZONTAL
-
             gravity = Gravity.CENTER
 
             setPadding(
@@ -883,47 +773,33 @@ class MainActivity : Activity() {
             val b = Button(this).apply {
 
                 text = tab
-
                 textSize = 11f
-
                 isAllCaps = false
-
                 setPadding(0, 0, 0, 0)
 
                 setTextColor(
-
                     if (page == tab) gold
                     else white
                 )
 
                 background = background(
-
                     if (page == tab) purple
                     else cardColor,
-
                     12
                 )
 
                 setOnClickListener {
-
                     page = tab
-
                     showApp()
                 }
             }
 
             footer.addView(
-
                 b,
-
                 LinearLayout.LayoutParams(
-
                     0,
-
                     dp(48),
-
                     1f
-
                 ).apply {
 
                     setMargins(
@@ -944,12 +820,10 @@ class MainActivity : Activity() {
                 child.layoutParams as LinearLayout.LayoutParams
 
             params.bottomMargin = dp(8)
-
             child.layoutParams = params
         }
 
         root.addView(footer)
-
         updateAutomaticStats()
     }
 
@@ -958,15 +832,11 @@ class MainActivity : Activity() {
         val banner = LinearLayout(this).apply {
 
             orientation = LinearLayout.VERTICAL
-
             gravity = Gravity.CENTER
 
             background = background(
-
                 Color.rgb(43, 27, 68),
-
                 20,
-
                 gold
             )
 
@@ -979,7 +849,6 @@ class MainActivity : Activity() {
         }
 
         banner.addView(
-
             label(
                 "⚡ GATES OF OLYMPUS ⚡",
                 14f,
@@ -989,7 +858,6 @@ class MainActivity : Activity() {
         )
 
         banner.addView(
-
             label(
                 "SUPER SCATTER",
                 13f,
@@ -999,7 +867,6 @@ class MainActivity : Activity() {
         )
 
         banner.addView(
-
             label(
                 "OLYMPUS",
                 30f,
@@ -1009,7 +876,6 @@ class MainActivity : Activity() {
         )
 
         banner.addView(
-
             label(
                 "TRACKER",
                 20f,
@@ -1019,7 +885,6 @@ class MainActivity : Activity() {
         )
 
         banner.addView(
-
             label(
                 "СТАТИСТИКА ИГРЫ • ТЕСТОВАЯ ВЕРСИЯ",
                 10f,
@@ -1033,19 +898,15 @@ class MainActivity : Activity() {
     private fun controls() {
 
         content.addView(
-
             button("▶ НАЧАТЬ ЗАХВАТ ЭКРАНА") {
-
                 requestCapture()
             }
         )
 
         content.addView(
-
             button("■ ОСТАНОВИТЬ ЗАХВАТ") {
 
                 stopService(
-
                     Intent(
                         this,
                         ScreenCaptureService::class.java
@@ -1059,69 +920,14 @@ class MainActivity : Activity() {
                 ).show()
             }
         )
-
-        content.addView(
-
-            button("ПЛАВАЮЩЕЕ ОКНО") {
-
-                if (!Settings.canDrawOverlays(this)) {
-
-                    val intent = Intent(
-
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-
-                        Uri.parse("package:$packageName")
-                    )
-
-                    startActivity(intent)
-
-                } else {
-
-                    try {
-
-                        startService(
-
-                            Intent(
-                                this,
-                                OverlayService::class.java
-                            )
-                        )
-
-                    } catch (e: Exception) {
-
-                        Toast.makeText(
-                            this,
-                            "Не удалось открыть окно",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }
-        )
-
-        content.addView(
-
-            button("ЗАКРЫТЬ ПЛАВАЮЩЕЕ ОКНО") {
-
-                stopService(
-
-                    Intent(
-                        this,
-                        OverlayService::class.java
-                    )
-                )
-            }
-        )
     }
 
     private fun overview() {
 
         header()
-
         automaticStats()
 
         section("УПРАВЛЕНИЕ")
-
         controls()
 
         section("РУЧНАЯ СТАТИСТИКА")
@@ -1141,12 +947,10 @@ class MainActivity : Activity() {
             else 0.0
 
         metricRow(
-
             card(
                 "РУЧНЫЕ СПИНЫ",
                 spins.size.toString()
             ),
-
             card(
                 "СТАВКИ",
                 "%.2f".format(bets)
@@ -1154,12 +958,10 @@ class MainActivity : Activity() {
         )
 
         metricRow(
-
             card(
                 "ВЫИГРЫШИ",
                 "%.2f".format(wins)
             ),
-
             card(
                 "РЕЗУЛЬТАТ",
                 "%.2f".format(profit)
@@ -1167,16 +969,13 @@ class MainActivity : Activity() {
         )
 
         metricRow(
-
             card(
                 "RTP РУЧНЫХ СПИНОВ",
-
                 if (bets > 0)
                     "%.2f%%".format(rtp)
                 else
                     "—"
             ),
-
             card(
                 "РУЧНЫЕ БОНУСЫ",
                 bonuses.size.toString()
@@ -1188,7 +987,6 @@ class MainActivity : Activity() {
         if (spins.isEmpty()) {
 
             content.addView(
-
                 label(
                     "Пока нет ручных записей",
                     14f,
@@ -1202,13 +1000,9 @@ class MainActivity : Activity() {
             .forEachIndexed { index, s ->
 
                 content.addView(
-
                     card(
-
                         "Спин ${spins.size - index}",
-
                         "Ставка: ${s.bet} | Выигрыш: ${s.win}",
-
                         "Scatter: ${s.scatter} | " +
                         "x${s.multiplier} | " +
                         "Каскады: ${s.cascades}"
@@ -1220,13 +1014,11 @@ class MainActivity : Activity() {
     private fun spinPage() {
 
         header()
-
         automaticStats()
 
         section("РУЧНОЙ УЧЁТ СПИНОВ")
 
         val bet = field("Ставка")
-
         val win = field("Выигрыш")
 
         val scatter =
@@ -1239,24 +1031,16 @@ class MainActivity : Activity() {
             field("Количество каскадов")
 
         listOf(
-
             bet,
-
             win,
-
             scatter,
-
             mult,
-
             cascades
-
         ).forEach {
-
             content.addView(it)
         }
 
         content.addView(
-
             button("СОХРАНИТЬ СПИН") {
 
                 val b = bet.text.toString()
@@ -1293,18 +1077,12 @@ class MainActivity : Activity() {
                     } ?: 0.0
 
                 spins.add(
-
                     Spin(
-
                         b,
-
                         w,
-
                         scatter.text.toString()
                             .ifBlank { "Нет" },
-
                         m,
-
                         (
                             cascades.text.toString()
                                 .toIntOrNull() ?: 0
@@ -1313,7 +1091,6 @@ class MainActivity : Activity() {
                 )
 
                 saveData()
-
                 showApp()
 
                 Toast.makeText(
@@ -1330,13 +1107,9 @@ class MainActivity : Activity() {
             .forEachIndexed { i, s ->
 
                 content.addView(
-
                     card(
-
                         "Спин ${spins.size - i}",
-
                         "Ставка ${s.bet} | Выигрыш ${s.win}",
-
                         "Scatter: ${s.scatter} | " +
                         "x${s.multiplier} | " +
                         "Каскады: ${s.cascades}"
@@ -1352,13 +1125,9 @@ class MainActivity : Activity() {
         section("БОНУСНЫЕ ИГРЫ")
 
         content.addView(
-
             card(
-
                 "АВТОМАТИЧЕСКОЕ РАСПОЗНАВАНИЕ",
-
                 "В разработке",
-
                 "Начальные 15 фриспинов и повторные " +
                 "начисления по 5 пока учитываются вручную."
             )
@@ -1385,30 +1154,20 @@ class MainActivity : Activity() {
             field("Стоимость покупки бонуса")
 
         initial.setText("15")
-
         extra.setText("0")
 
         listOf(
-
             type,
-
             initial,
-
             extra,
-
             mult,
-
             payout,
-
             cost
-
         ).forEach {
-
             content.addView(it)
         }
 
         content.addView(
-
             button("СОХРАНИТЬ БОНУС") {
 
                 val p = payout.text.toString()
@@ -1468,28 +1227,20 @@ class MainActivity : Activity() {
                     } ?: 0.0
 
                 bonuses.add(
-
                     Bonus(
-
                         type.text.toString()
                             .ifBlank {
                                 "Обычный бонус"
                             },
-
                         start,
-
                         additional,
-
                         m,
-
                         p,
-
                         c
                     )
                 )
 
                 saveData()
-
                 showApp()
 
                 Toast.makeText(
@@ -1506,13 +1257,9 @@ class MainActivity : Activity() {
             .forEachIndexed { i, b ->
 
                 content.addView(
-
                     card(
-
                         "${b.type} №${bonuses.size - i}",
-
                         "Выплата: ${b.payout}",
-
                         "Фриспины: ${b.initial} + ${b.extra} | " +
                         "x${b.multiplier} | " +
                         "Покупка: ${b.cost}"
@@ -1559,16 +1306,12 @@ class MainActivity : Activity() {
         automaticStats()
 
         val logText = label(
-
             readLog(),
-
             11f,
-
             white
         ).apply {
 
             typeface = Typeface.MONOSPACE
-
             setTextIsSelectable(true)
 
             background = background(
@@ -1586,15 +1329,12 @@ class MainActivity : Activity() {
         }
 
         content.addView(
-
             button("ОБНОВИТЬ ЖУРНАЛ") {
-
                 logText.text = readLog()
             }
         )
 
         content.addView(
-
             button("КОПИРОВАТЬ ЖУРНАЛ") {
 
                 val clipboard =
@@ -1603,11 +1343,8 @@ class MainActivity : Activity() {
                     ) as android.content.ClipboardManager
 
                 clipboard.setPrimaryClip(
-
                     android.content.ClipData.newPlainText(
-
                         "Olympus Tracker",
-
                         readLog()
                     )
                 )
@@ -1621,7 +1358,6 @@ class MainActivity : Activity() {
         )
 
         content.addView(
-
             button("ПОДЕЛИТЬСЯ ЖУРНАЛОМ") {
 
                 val intent = Intent(
@@ -1637,7 +1373,6 @@ class MainActivity : Activity() {
                 }
 
                 startActivity(
-
                     Intent.createChooser(
                         intent,
                         "Журнал Olympus Tracker"
@@ -1647,13 +1382,9 @@ class MainActivity : Activity() {
         )
 
         content.addView(
-
             label(
-
                 "Последние 150 строк диагностического журнала",
-
                 12f,
-
                 muted
             )
         )
@@ -1668,17 +1399,11 @@ class MainActivity : Activity() {
         spins.forEach {
 
             s.put(
-
                 JSONObject().apply {
-
                     put("bet", it.bet)
-
                     put("win", it.win)
-
                     put("scatter", it.scatter)
-
                     put("multiplier", it.multiplier)
-
                     put("cascades", it.cascades)
                 }
             )
@@ -1689,49 +1414,37 @@ class MainActivity : Activity() {
         bonuses.forEach {
 
             b.put(
-
                 JSONObject().apply {
-
                     put("type", it.type)
-
                     put("initial", it.initial)
-
                     put("extra", it.extra)
-
                     put("multiplier", it.multiplier)
-
                     put("payout", it.payout)
-
                     put("cost", it.cost)
                 }
             )
         }
 
         prefs.edit()
-
             .putString(
                 "spins",
                 s.toString()
             )
-
             .putString(
                 "bonuses",
                 b.toString()
             )
-
             .apply()
     }
 
     private fun loadData() {
 
         spins.clear()
-
         bonuses.clear()
 
         try {
 
             val s = JSONArray(
-
                 prefs.getString(
                     "spins",
                     "[]"
@@ -1743,24 +1456,17 @@ class MainActivity : Activity() {
                 val o = s.getJSONObject(i)
 
                 spins.add(
-
                     Spin(
-
                         o.optDouble("bet", 0.0),
-
                         o.optDouble("win", 0.0),
-
                         o.optString("scatter"),
-
                         o.optDouble("multiplier", 0.0),
-
                         o.optInt("cascades")
                     )
                 )
             }
 
             val b = JSONArray(
-
                 prefs.getString(
                     "bonuses",
                     "[]"
@@ -1772,19 +1478,12 @@ class MainActivity : Activity() {
                 val o = b.getJSONObject(i)
 
                 bonuses.add(
-
                     Bonus(
-
                         o.optString("type"),
-
                         o.optInt("initial"),
-
                         o.optInt("extra"),
-
                         o.optDouble("multiplier", 0.0),
-
                         o.optDouble("payout", 0.0),
-
                         o.optDouble("cost", 0.0)
                     )
                 )
@@ -1793,11 +1492,8 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
 
             android.util.Log.e(
-
                 "OlympusTracker",
-
                 "Data loading error",
-
                 e
             )
         }
