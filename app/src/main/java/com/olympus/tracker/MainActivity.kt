@@ -1,7 +1,9 @@
-
 package com.olympus.tracker
 
 import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
@@ -47,6 +49,82 @@ class MainActivity : Activity() {
         showApp()
     }
 
+    private fun requestCapture() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 701
+            )
+            return
+        }
+        openCaptureConsent()
+    }
+
+    private fun openCaptureConsent() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        startActivityForResult(manager.createScreenCaptureIntent(), 702)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode, permissions, grantResults
+        )
+
+        if (requestCode == 701) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                openCaptureConsent()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Для захвата разреши уведомления",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode != 702) return
+
+        if (resultCode != RESULT_OK || data == null) {
+            Toast.makeText(
+                this,
+                "Захват отменён",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val serviceIntent = Intent(
+            this, ScreenCaptureService::class.java
+        ).apply {
+            putExtra("resultCode", resultCode)
+            putExtra("data", data)
+        }
+
+        try {
+            startForegroundService(serviceIntent)
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Не удалось запустить захват",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun dp(v: Int): Int =
         (v * resources.displayMetrics.density).toInt()
 
@@ -86,23 +164,31 @@ class MainActivity : Activity() {
 
         root.addView(label("OLYMPUS TRACKER", 25f))
         root.addView(label("Учёт спинов и бонусов", 14f))
-root.addView(button("ПЛАВАЮЩЕЕ ОКНО") {
-    if (!Settings.canDrawOverlays(this)) {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName")
-        )
-        startActivity(intent)
-    } else {
-        
 
-startService(
-    Intent(this, OverlayService::class.java)
-)
+        root.addView(button("ПЛАВАЮЩЕЕ ОКНО") {
+            if (!Settings.canDrawOverlays(this)) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } else {
+                startService(
+                    Intent(this, OverlayService::class.java)
+                )
+            }
+        })
 
+        root.addView(button("НАЧАТЬ ЗАХВАТ ЭКРАНА") {
+            requestCapture()
+        })
 
-    }
-})
+        root.addView(button("ОСТАНОВИТЬ ЗАХВАТ") {
+            stopService(
+                Intent(this, ScreenCaptureService::class.java)
+            )
+        })
+
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -120,15 +206,19 @@ startService(
         root.addView(tabs)
 
         val scroll = ScrollView(this)
+
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
         scroll.addView(content)
+
         root.addView(
             scroll,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
             )
         )
 
@@ -154,11 +244,13 @@ startService(
         content.addView(label("Результат: %.2f".format(profit)))
         content.addView(label("RTP: %.2f%%".format(rtp)))
         content.addView(label("Всего бонусов: ${bonuses.size}"))
+
         content.addView(
             label("Выплаты бонусов: %.2f".format(
                 bonuses.sumOf { it.payout }
             ))
         )
+
         content.addView(
             label("Покупки бонусов: %.2f".format(
                 bonuses.sumOf { it.cost }
@@ -194,13 +286,18 @@ startService(
             val w = win.text.toString().toDoubleOrNull()
 
             if (b == null || w == null || b < 0 || w < 0) {
-                Toast.makeText(this, "Проверь ставку и выигрыш", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this,
+                    "Проверь ставку и выигрыш",
+                    Toast.LENGTH_SHORT
+                ).show()
                 return@button
             }
 
             spins.add(
                 Spin(
-                    b, w,
+                    b,
+                    w,
                     scatter.text.toString().ifBlank { "Нет" },
                     mult.text.toString().toDoubleOrNull() ?: 0.0,
                     cascades.text.toString().toIntOrNull() ?: 0
@@ -209,7 +306,12 @@ startService(
 
             saveData()
             showApp()
-            Toast.makeText(this, "Спин сохранён", Toast.LENGTH_SHORT).show()
+
+            Toast.makeText(
+                this,
+                "Спин сохранён",
+                Toast.LENGTH_SHORT
+            ).show()
         })
 
         content.addView(label("ИСТОРИЯ СПИНОВ", 20f))
@@ -241,7 +343,11 @@ startService(
             val p = payout.text.toString().toDoubleOrNull()
 
             if (p == null || p < 0) {
-                Toast.makeText(this, "Укажи выплату", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this,
+                    "Укажи выплату",
+                    Toast.LENGTH_SHORT
+                ).show()
                 return@button
             }
 
@@ -258,7 +364,12 @@ startService(
 
             saveData()
             showApp()
-            Toast.makeText(this, "Бонус сохранён", Toast.LENGTH_SHORT).show()
+
+            Toast.makeText(
+                this,
+                "Бонус сохранён",
+                Toast.LENGTH_SHORT
+            ).show()
         })
 
         content.addView(label("ИСТОРИЯ БОНУСОВ", 20f))
@@ -275,6 +386,7 @@ startService(
 
     private fun saveData() {
         val s = JSONArray()
+
         spins.forEach {
             s.put(JSONObject().apply {
                 put("bet", it.bet)
@@ -286,6 +398,7 @@ startService(
         }
 
         val b = JSONArray()
+
         bonuses.forEach {
             b.put(JSONObject().apply {
                 put("type", it.type)
@@ -306,8 +419,10 @@ startService(
     private fun loadData() {
         try {
             val s = JSONArray(prefs.getString("spins", "[]"))
+
             for (i in 0 until s.length()) {
                 val o = s.getJSONObject(i)
+
                 spins.add(
                     Spin(
                         o.optDouble("bet"),
@@ -320,8 +435,10 @@ startService(
             }
 
             val b = JSONArray(prefs.getString("bonuses", "[]"))
+
             for (i in 0 until b.length()) {
                 val o = b.getJSONObject(i)
+
                 bonuses.add(
                     Bonus(
                         o.optString("type"),
@@ -333,6 +450,7 @@ startService(
                     )
                 )
             }
+
         } catch (_: Exception) {
             spins.clear()
             bonuses.clear()
