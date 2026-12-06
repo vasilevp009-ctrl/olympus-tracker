@@ -11,6 +11,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -28,6 +31,10 @@ class OverlayService : Service() {
     private lateinit var status: TextView
     private lateinit var frames: TextView
     private lateinit var colors: TextView
+    private lateinit var spins: TextView
+    private lateinit var bonuses: TextView
+    private lateinit var freeSpins: TextView
+    private lateinit var connection: TextView
 
     private var collapsed = false
     private var scale = 1f
@@ -35,6 +42,36 @@ class OverlayService : Service() {
 
     private val gold = Color.rgb(255, 207, 75)
     private val white = Color.WHITE
+    private val green = Color.rgb(76, 230, 130)
+    private val redColor = Color.rgb(255, 95, 95)
+
+    private val updateHandler =
+        Handler(Looper.getMainLooper())
+
+    private var currentState = "ОЖИДАНИЕ ДАННЫХ"
+
+    private var currentFrames = 0L
+    private var currentSpins = 0L
+    private var currentBonuses = 0L
+
+    private var currentFreeSpins = 0
+    private var currentExtraSpins = 0
+
+    private var currentRed = 0
+    private var currentWhite = 0
+
+    private var bonusActive = false
+    private var lastDataTime = 0L
+
+    private var lastRevision = -1L
+
+    private val livePreferences by lazy {
+
+        getSharedPreferences(
+            "olympus_live",
+            Context.MODE_PRIVATE
+        )
+    }
 
     private val diagnosticsReceiver =
         object : BroadcastReceiver() {
@@ -44,57 +81,256 @@ class OverlayService : Service() {
                 intent: Intent?
             ) {
 
-                if (intent?.action !=
+                if (
+                    intent?.action !=
                     "com.olympus.tracker.DIAGNOSTICS"
                 ) {
                     return
                 }
 
-                val state = intent.getStringExtra("state")
-                    ?: "НЕ ОПРЕДЕЛЕНО"
+                currentState =
+                    intent.getStringExtra("state")
+                        ?: "НЕ ОПРЕДЕЛЕНО"
 
-                val count = intent.getLongExtra(
-                    "frames", 0L
-                )
+                currentFrames =
+                    intent.getLongExtra("frames", 0L)
 
-                val red = intent.getIntExtra(
-                    "red", 0
-                )
+                currentSpins =
+                    intent.getLongExtra("spins", 0L)
 
-                val whiteValue = intent.getIntExtra(
-                    "white", 0
-                )
+                currentRed =
+                    intent.getIntExtra("red", 0)
 
-                status.text = state
+                currentWhite =
+                    intent.getIntExtra("white", 0)
 
-                frames.text = "Кадры: $count"
+                currentBonuses =
+                    intent.getLongExtra(
+                        "bonuses",
+                        0L
+                    )
 
-                colors.text =
-                    "R: $red%   W: $whiteValue%"
+                currentFreeSpins =
+                    intent.getIntExtra(
+                        "freeSpins",
+                        0
+                    )
 
-                status.setTextColor(
-                    when (state) {
+                currentExtraSpins =
+                    intent.getIntExtra(
+                        "extraSpins",
+                        0
+                    )
 
-                        "ОЖИДАНИЕ" ->
-                            Color.rgb(76, 230, 130)
+                bonusActive =
+                    intent.getBooleanExtra(
+                        "bonusActive",
+                        false
+                    )
 
-                        "ВРАЩЕНИЕ" ->
-                            Color.rgb(255, 95, 95)
+                lastDataTime =
+                    SystemClock.elapsedRealtime()
 
-                        "ЗАХВАТ ОСТАНОВЛЕН" ->
-                            Color.LTGRAY
+                refreshDisplay()
+            }
+        }
 
-                        else -> gold
-                    }
+    private val updateTask =
+        object : Runnable {
+
+            override fun run() {
+
+                if (floatingView == null) {
+                    return
+                }
+
+                readLiveData()
+
+                refreshDisplay()
+
+                updateHandler.postDelayed(
+                    this,
+                    250L
                 )
             }
         }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(
+        intent: Intent?
+    ): IBinder? = null
+
+    private fun readLiveData() {
+
+        try {
+
+            val data = livePreferences.all
+
+            val revision =
+                (data["revision"] as? Number)
+                    ?.toLong() ?: -1L
+
+            if (
+                revision < 0L ||
+                revision == lastRevision
+            ) {
+                return
+            }
+
+            val updatedAt =
+                (data["updatedAt"] as? Number)
+                    ?.toLong() ?: 0L
+
+            if (updatedAt < lastDataTime) {
+
+                lastRevision = revision
+                return
+            }
+
+            lastRevision = revision
+
+            currentState =
+                data["state"] as? String
+                    ?: currentState
+
+            currentFrames =
+                (data["frames"] as? Number)
+                    ?.toLong() ?: currentFrames
+
+            currentSpins =
+                (data["spins"] as? Number)
+                    ?.toLong() ?: currentSpins
+
+            currentBonuses =
+                (data["bonuses"] as? Number)
+                    ?.toLong() ?: currentBonuses
+
+            currentRed =
+                (data["red"] as? Number)
+                    ?.toInt() ?: currentRed
+
+            currentWhite =
+                (data["white"] as? Number)
+                    ?.toInt() ?: currentWhite
+
+            currentFreeSpins =
+                (data["freeSpins"] as? Number)
+                    ?.toInt() ?: currentFreeSpins
+
+            currentExtraSpins =
+                (data["extraSpins"] as? Number)
+                    ?.toInt() ?: currentExtraSpins
+
+            bonusActive =
+                data["bonusActive"] as? Boolean
+                    ?: bonusActive
+
+            lastDataTime = updatedAt
+
+        } catch (e: Exception) {
+
+            android.util.Log.e(
+                "OlympusOverlay",
+                "Live data error",
+                e
+            )
+        }
+    }
+
+    private fun refreshDisplay() {
+
+        if (!::status.isInitialized) {
+            return
+        }
+
+        status.text = currentState
+
+        frames.text =
+            "Кадры: $currentFrames"
+
+        colors.text =
+            "R: $currentRed%   W: $currentWhite%"
+
+        spins.text =
+            "Спины: $currentSpins"
+
+        bonuses.text =
+            "Бонусы: $currentBonuses"
+
+        freeSpins.text =
+            "Осталось: $currentFreeSpins" +
+                "  (+$currentExtraSpins)"
+
+        freeSpins.visibility =
+            if (bonusActive) View.VISIBLE
+            else View.GONE
+
+        status.setTextColor(
+
+            when (currentState) {
+
+                "ОЖИДАНИЕ" -> green
+
+                "ВРАЩЕНИЕ" -> redColor
+
+                "БОНУСНАЯ ИГРА" -> gold
+
+                "ЗАХВАТ ОСТАНОВЛЕН" ->
+                    Color.LTGRAY
+
+                else -> gold
+            }
+        )
+
+        val age =
+            SystemClock.elapsedRealtime() -
+                lastDataTime
+
+        when {
+
+            currentState ==
+                "ЗАХВАТ ОСТАНОВЛЕН" -> {
+
+                connection.text =
+                    "● Захват остановлен"
+
+                connection.setTextColor(
+                    Color.LTGRAY
+                )
+            }
+
+            lastDataTime == 0L -> {
+
+                connection.text =
+                    "● Ожидание данных"
+
+                connection.setTextColor(gold)
+            }
+
+            age > 2500L || age < 0L -> {
+
+                connection.text =
+                    "● Нет новых данных"
+
+                connection.setTextColor(
+                    redColor
+                )
+            }
+
+            else -> {
+
+                connection.text =
+                    "● Данные обновляются"
+
+                connection.setTextColor(green)
+            }
+        }
+    }
 
     private fun dp(value: Int): Int {
+
         return (
-            value * resources.displayMetrics.density
+            value *
+                resources.displayMetrics.density
         ).toInt()
     }
 
@@ -108,7 +344,8 @@ class OverlayService : Service() {
 
             setColor(color)
 
-            cornerRadius = dp(radius).toFloat()
+            cornerRadius =
+                dp(radius).toFloat()
 
             setStroke(dp(1), border)
         }
@@ -141,7 +378,11 @@ class OverlayService : Service() {
         action: () -> Unit
     ): TextView {
 
-        return makeText(value, 16f, gold).apply {
+        return makeText(
+            value,
+            16f,
+            gold
+        ).apply {
 
             gravity = Gravity.CENTER
 
@@ -149,8 +390,11 @@ class OverlayService : Service() {
             minHeight = dp(34)
 
             background = background(
+
                 Color.rgb(53, 35, 83),
+
                 8,
+
                 Color.rgb(130, 95, 190)
             )
 
@@ -158,18 +402,24 @@ class OverlayService : Service() {
                 action()
             }
 
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
+            layoutParams =
+                LinearLayout.LayoutParams(
 
-                setMargins(
-                    dp(2),
-                    dp(2),
-                    dp(2),
-                    dp(2)
-                )
-            }
+                    LinearLayout.LayoutParams
+                        .WRAP_CONTENT,
+
+                    LinearLayout.LayoutParams
+                        .WRAP_CONTENT
+
+                ).apply {
+
+                    setMargins(
+                        dp(2),
+                        dp(2),
+                        dp(2),
+                        dp(2)
+                    )
+                }
         }
     }
 
@@ -179,9 +429,17 @@ class OverlayService : Service() {
 
         status.textSize = 13f * scale
 
-        frames.textSize = 12f * scale
+        spins.textSize = 20f * scale
 
-        colors.textSize = 12f * scale
+        bonuses.textSize = 15f * scale
+
+        freeSpins.textSize = 13f * scale
+
+        frames.textSize = 11f * scale
+
+        colors.textSize = 11f * scale
+
+        connection.textSize = 10f * scale
     }
 
     override fun onCreate() {
@@ -197,8 +455,11 @@ class OverlayService : Service() {
             orientation = LinearLayout.VERTICAL
 
             background = background(
+
                 Color.argb(240, 24, 16, 43),
+
                 12,
+
                 gold
             )
 
@@ -210,12 +471,15 @@ class OverlayService : Service() {
             )
         }
 
-        val header = LinearLayout(this).apply {
+        val header =
+            LinearLayout(this).apply {
 
-            orientation = LinearLayout.HORIZONTAL
+                orientation =
+                    LinearLayout.HORIZONTAL
 
-            gravity = Gravity.CENTER_VERTICAL
-        }
+                gravity =
+                    Gravity.CENTER_VERTICAL
+            }
 
         title = makeText(
             "⚡ OLYMPUS",
@@ -223,12 +487,20 @@ class OverlayService : Service() {
             gold
         ).apply {
 
-            setTypeface(null, Typeface.BOLD)
-
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            setTypeface(
+                null,
+                Typeface.BOLD
             )
+
+            layoutParams =
+                LinearLayout.LayoutParams(
+
+                    LinearLayout.LayoutParams
+                        .WRAP_CONTENT,
+
+                    LinearLayout.LayoutParams
+                        .WRAP_CONTENT
+                )
         }
 
         val collapse = makeButton("▾") {
@@ -253,7 +525,8 @@ class OverlayService : Service() {
 
         details = LinearLayout(this).apply {
 
-            orientation = LinearLayout.VERTICAL
+            orientation =
+                LinearLayout.VERTICAL
         }
 
         status = makeText(
@@ -262,40 +535,86 @@ class OverlayService : Service() {
             gold
         ).apply {
 
-            setTypeface(null, Typeface.BOLD)
+            setTypeface(
+                null,
+                Typeface.BOLD
+            )
+        }
+
+        spins = makeText(
+            "Спины: 0",
+            20f,
+            green
+        ).apply {
+
+            setTypeface(
+                null,
+                Typeface.BOLD
+            )
+        }
+
+        bonuses = makeText(
+            "Бонусы: 0",
+            15f,
+            gold
+        ).apply {
+
+            setTypeface(
+                null,
+                Typeface.BOLD
+            )
+        }
+
+        freeSpins = makeText(
+            "Осталось: 0",
+            13f,
+            white
+        ).apply {
+
+            visibility = View.GONE
         }
 
         frames = makeText(
-            "Кадры: —",
-            12f,
+            "Кадры: 0",
+            11f,
             white
         )
 
         colors = makeText(
-            "R: —   W: —",
-            12f,
+            "R: 0%   W: 0%",
+            11f,
             white
         )
 
-        val controls = LinearLayout(this).apply {
+        connection = makeText(
+            "● Ожидание данных",
+            10f,
+            gold
+        )
 
-            orientation = LinearLayout.HORIZONTAL
+        val controls =
+            LinearLayout(this).apply {
 
-            gravity = Gravity.CENTER
-        }
+                orientation =
+                    LinearLayout.HORIZONTAL
+
+                gravity = Gravity.CENTER
+            }
 
         val smaller = makeButton("−") {
 
-            scale = (scale - 0.1f)
-                .coerceAtLeast(0.7f)
+            scale =
+                (scale - 0.1f)
+                    .coerceAtLeast(0.7f)
 
             updateScale()
         }
 
         val larger = makeButton("+") {
 
-            scale = (scale + 0.1f)
-                .coerceAtMost(1.6f)
+            scale =
+                (scale + 0.1f)
+                    .coerceAtMost(1.6f)
 
             updateScale()
         }
@@ -306,9 +625,17 @@ class OverlayService : Service() {
 
         details.addView(status)
 
+        details.addView(spins)
+
+        details.addView(bonuses)
+
+        details.addView(freeSpins)
+
         details.addView(frames)
 
         details.addView(colors)
+
+        details.addView(connection)
 
         details.addView(controls)
 
@@ -318,18 +645,24 @@ class OverlayService : Service() {
 
         val params = WindowManager.LayoutParams(
 
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams
+                .WRAP_CONTENT,
 
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams
+                .WRAP_CONTENT,
 
             if (
                 Build.VERSION.SDK_INT >=
                 Build.VERSION_CODES.O
             )
+
                 WindowManager.LayoutParams
                     .TYPE_APPLICATION_OVERLAY
+
             else
-                WindowManager.LayoutParams.TYPE_PHONE,
+
+                WindowManager.LayoutParams
+                    .TYPE_PHONE,
 
             WindowManager.LayoutParams
                 .FLAG_NOT_FOCUSABLE,
@@ -338,7 +671,8 @@ class OverlayService : Service() {
 
         ).apply {
 
-            gravity = Gravity.TOP or Gravity.START
+            gravity =
+                Gravity.TOP or Gravity.START
 
             x = dp(15)
 
@@ -350,11 +684,9 @@ class OverlayService : Service() {
             object : View.OnTouchListener {
 
                 var startX = 0
-
                 var startY = 0
 
                 var touchX = 0f
-
                 var touchY = 0f
 
                 override fun onTouch(
@@ -367,11 +699,9 @@ class OverlayService : Service() {
                         MotionEvent.ACTION_DOWN -> {
 
                             startX = params.x
-
                             startY = params.y
 
                             touchX = event.rawX
-
                             touchY = event.rawY
 
                             return true
@@ -379,23 +709,45 @@ class OverlayService : Service() {
 
                         MotionEvent.ACTION_MOVE -> {
 
-                            params.x = startX +
-                                (event.rawX - touchX)
-                                    .toInt()
+                            params.x =
+                                startX +
+                                    (
+                                        event.rawX -
+                                            touchX
+                                    ).toInt()
 
-                            params.y = startY +
-                                (event.rawY - touchY)
-                                    .toInt()
+                            params.y =
+                                startY +
+                                    (
+                                        event.rawY -
+                                            touchY
+                                    ).toInt()
 
-                            windowManager.updateViewLayout(
-                                panel,
-                                params
-                            )
+                            try {
+
+                                windowManager
+                                    .updateViewLayout(
+                                        panel,
+                                        params
+                                    )
+
+                            } catch (
+                                e: Exception
+                            ) {
+
+                                android.util.Log.e(
+                                    "OlympusOverlay",
+                                    "Move error",
+                                    e
+                                )
+                            }
 
                             return true
                         }
 
                         MotionEvent.ACTION_UP -> {
+
+                            v.performClick()
 
                             return true
                         }
@@ -408,7 +760,10 @@ class OverlayService : Service() {
 
         try {
 
-            windowManager.addView(panel, params)
+            windowManager.addView(
+                panel,
+                params
+            )
 
             floatingView = panel
 
@@ -419,8 +774,11 @@ class OverlayService : Service() {
             if (Build.VERSION.SDK_INT >= 33) {
 
                 registerReceiver(
+
                     diagnosticsReceiver,
+
                     filter,
+
                     Context.RECEIVER_NOT_EXPORTED
                 )
 
@@ -435,6 +793,8 @@ class OverlayService : Service() {
 
             receiverRegistered = true
 
+            updateHandler.post(updateTask)
+
         } catch (e: Exception) {
 
             android.util.Log.e(
@@ -448,6 +808,10 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+
+        updateHandler.removeCallbacks(
+            updateTask
+        )
 
         if (receiverRegistered) {
 
