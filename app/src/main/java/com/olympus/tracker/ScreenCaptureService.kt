@@ -24,6 +24,14 @@ class ScreenCaptureService : Service() {
 
     private var frameCount = 0L
     private var lastUpdate = 0L
+    private var lastAnalysis = 0L
+
+    private var gameState = "НЕ ОПРЕДЕЛЕНО"
+    private var candidateState = "НЕ ОПРЕДЕЛЕНО"
+    private var stableFrames = 0
+
+    private var redPercent = 0
+    private var whitePercent = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -79,7 +87,7 @@ class ScreenCaptureService : Service() {
             builder.setStyle(
                 Notification.BigPictureStyle()
                     .bigPicture(preview)
-                    .setBigContentTitle("Диагностика захвата")
+                    .setBigContentTitle(gameState)
                     .setSummaryText(message)
             )
         }
@@ -138,6 +146,110 @@ class ScreenCaptureService : Service() {
             previewHeight,
             Bitmap.Config.ARGB_8888
         )
+    }
+
+    private fun analyzeButton(image: Image) {
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+
+        val width = image.width
+        val height = image.height
+
+        val centerX = (width * 0.50f).toInt()
+        val centerY = (height * 0.656f).toInt()
+
+        val radius = (width * 0.065f)
+            .toInt().coerceAtLeast(1)
+
+        var red = 0
+        var white = 0
+        var total = 0
+
+        for (dy in -radius..radius step 3) {
+
+            for (dx in -radius..radius step 3) {
+
+                if (dx * dx + dy * dy > radius * radius) {
+                    continue
+                }
+
+                val x = centerX + dx
+                val y = centerY + dy
+
+                if (x !in 0 until width ||
+                    y !in 0 until height
+                ) {
+                    continue
+                }
+
+                val offset =
+                    y * plane.rowStride +
+                    x * plane.pixelStride
+
+                if (offset + 2 >= buffer.limit()) {
+                    continue
+                }
+
+                val r = buffer.get(offset).toInt() and 255
+                val g = buffer.get(offset + 1).toInt() and 255
+                val b = buffer.get(offset + 2).toInt() and 255
+
+                total++
+
+                if (
+                    r > 150 &&
+                    r > g * 1.5f &&
+                    r > b * 1.5f
+                ) {
+                    red++
+                }
+
+                if (
+                    r > 210 &&
+                    g > 210 &&
+                    b > 210
+                ) {
+                    white++
+                }
+            }
+        }
+
+        if (total == 0) {
+            gameState = "НЕ ОПРЕДЕЛЕНО"
+            return
+        }
+
+        redPercent = red * 100 / total
+        whitePercent = white * 100 / total
+
+        val detected = when {
+
+            redPercent >= 18 &&
+                whitePercent < 20 ->
+                "ВРАЩЕНИЕ"
+
+            whitePercent >= 15 &&
+                redPercent < 12 ->
+                "ОЖИДАНИЕ"
+
+            else ->
+                "НЕ ОПРЕДЕЛЕНО"
+        }
+
+        if (detected == candidateState) {
+
+            stableFrames++
+
+        } else {
+
+            candidateState = detected
+            stableFrames = 1
+        }
+
+        if (stableFrames >= 3) {
+            gameState = candidateState
+        }
     }
 
     private fun blackPercentage(bitmap: Bitmap): Int {
@@ -202,6 +314,14 @@ class ScreenCaptureService : Service() {
 
         frameCount = 0L
         lastUpdate = 0L
+        lastAnalysis = 0L
+
+        gameState = "НЕ ОПРЕДЕЛЕНО"
+        candidateState = "НЕ ОПРЕДЕЛЕНО"
+        stableFrames = 0
+
+        redPercent = 0
+        whitePercent = 0
 
         try {
 
@@ -256,7 +376,14 @@ class ScreenCaptureService : Service() {
 
                             val now = SystemClock.elapsedRealtime()
 
-                            if (now - lastUpdate >= 2000L) {
+                            if (now - lastAnalysis >= 150L) {
+
+                                lastAnalysis = now
+
+                                analyzeButton(image)
+                            }
+
+                            if (now - lastUpdate >= 1000L) {
 
                                 lastUpdate = now
 
@@ -265,8 +392,10 @@ class ScreenCaptureService : Service() {
                                 val black = blackPercentage(preview)
 
                                 val message =
+                                    "$gameState | " +
                                     "Кадры: $frameCount | " +
-                                    "${image.width} x ${image.height} | " +
+                                    "R: $redPercent% | " +
+                                    "W: $whitePercent% | " +
                                     "Чёрный: $black%"
 
                                 getSystemService(
