@@ -19,6 +19,9 @@ class ScreenCaptureService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    private var frameCount = 0L
+    private var lastUpdate = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -33,6 +36,40 @@ class ScreenCaptureService : Service() {
         getSystemService(
             NotificationManager::class.java
         ).createNotificationChannel(channel)
+    }
+
+    private fun createNotification(
+        message: String
+    ): Notification {
+
+        val stopIntent = Intent(
+            this, ScreenCaptureService::class.java
+        ).apply {
+            action = "STOP"
+        }
+
+        val stopAction = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or
+                PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        return Notification.Builder(
+            this, "screen_capture"
+        )
+            .setContentTitle("Olympus Tracker")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Остановить",
+                stopAction
+            )
+            .build()
     }
 
     override fun onStartCommand(
@@ -51,7 +88,8 @@ class ScreenCaptureService : Service() {
         }
 
         val resultCode = intent?.getIntExtra(
-            "resultCode", Activity.RESULT_CANCELED
+            "resultCode",
+            Activity.RESULT_CANCELED
         ) ?: Activity.RESULT_CANCELED
 
         @Suppress("DEPRECATION")
@@ -62,35 +100,14 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        val stopIntent = Intent(
-            this, ScreenCaptureService::class.java
-        ).apply {
-            action = "STOP"
-        }
-
-        val stopAction = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_IMMUTABLE or
-                PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val notification = Notification.Builder(
-            this, "screen_capture"
-        )
-            .setContentTitle("Olympus Tracker")
-            .setContentText("Захват экрана активен")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setOngoing(true)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                "Остановить",
-                stopAction
-            )
-            .build()
+        frameCount = 0L
+        lastUpdate = 0L
 
         try {
+
+            val notification = createNotification(
+                "Ожидание кадров экрана..."
+            )
 
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(
@@ -130,7 +147,40 @@ class ScreenCaptureService : Service() {
 
             reader?.setOnImageAvailableListener(
                 { source ->
-                    source.acquireLatestImage()?.close()
+
+                    try {
+
+                        source.acquireLatestImage()?.use { image ->
+
+                            frameCount++
+
+                            val now = SystemClock.elapsedRealtime()
+
+                            if (now - lastUpdate >= 1000L) {
+
+                                lastUpdate = now
+
+                                val message =
+                                    "Кадры: $frameCount | " +
+                                    "${image.width} x ${image.height}"
+
+                                getSystemService(
+                                    NotificationManager::class.java
+                                ).notify(
+                                    1001,
+                                    createNotification(message)
+                                )
+                            }
+                        }
+
+                    } catch (e: Exception) {
+
+                        android.util.Log.e(
+                            "OlympusCapture",
+                            "Frame error",
+                            e
+                        )
+                    }
                 },
                 handler
             )
@@ -147,11 +197,13 @@ class ScreenCaptureService : Service() {
             )
 
         } catch (e: Exception) {
+
             android.util.Log.e(
                 "OlympusCapture",
                 "Capture error",
                 e
             )
+
             stopSelf()
         }
 
@@ -159,6 +211,8 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+
+        reader?.setOnImageAvailableListener(null, null)
 
         display?.release()
         display = null
