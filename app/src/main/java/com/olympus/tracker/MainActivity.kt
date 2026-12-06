@@ -1,4 +1,3 @@
-
 package com.olympus.tracker
 
 import android.app.Activity
@@ -13,6 +12,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.WindowInsets
+import android.view.View
 import android.widget.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,6 +55,20 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        window.statusBarColor = dark
+        window.navigationBarColor = dark
+        window.decorView.systemUiVisibility = 0
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+
         loadData()
         showApp()
     }
@@ -135,6 +150,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = background(cardColor, 16, purple)
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            minimumHeight = dp(90)
         }
 
         box.addView(label(title, 12f, muted))
@@ -266,7 +282,48 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
 
-        val scroll = ScrollView(this)
+        root.setOnApplyWindowInsetsListener { view, insets ->
+
+            val left: Int
+            val top: Int
+            val right: Int
+            val bottom: Int
+
+            if (Build.VERSION.SDK_INT >= 30) {
+
+                val safe = insets.getInsets(
+                    WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or
+                    WindowInsets.Type.ime()
+                )
+
+                left = safe.left
+                top = safe.top
+                right = safe.right
+                bottom = safe.bottom
+
+            } else {
+
+                left = insets.systemWindowInsetLeft
+                top = insets.systemWindowInsetTop
+                right = insets.systemWindowInsetRight
+                bottom = insets.systemWindowInsetBottom
+            }
+
+            view.setPadding(
+                dp(12) + left,
+                dp(8) + top,
+                dp(12) + right,
+                dp(8) + bottom
+            )
+
+            insets
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
 
         val pageContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -286,6 +343,7 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+        root.requestApplyInsets()
 
         when (page) {
             "Обзор" -> overview()
@@ -300,17 +358,21 @@ class MainActivity : Activity() {
         }
 
         listOf("Обзор", "Спины", "Бонусы").forEach { tab ->
+
             val b = Button(this).apply {
                 text = tab
                 textSize = 12f
                 isAllCaps = false
+
                 setTextColor(
                     if (page == tab) gold else white
                 )
+
                 background = background(
                     if (page == tab) purple else cardColor,
                     12
                 )
+
                 setOnClickListener {
                     page = tab
                     showApp()
@@ -329,23 +391,42 @@ class MainActivity : Activity() {
             )
         }
 
+        for (i in 0 until content.childCount) {
+
+            val child = content.getChildAt(i)
+
+            val params =
+                child.layoutParams as LinearLayout.LayoutParams
+
+            params.bottomMargin = dp(8)
+
+            child.layoutParams = params
+        }
+
         root.addView(footer)
     }
 
     private fun header() {
+
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+
             background = background(
                 Color.rgb(43, 27, 68),
                 20,
                 gold
             )
+
             setPadding(dp(12), dp(14), dp(12), dp(14))
         }
 
         banner.addView(
             label("⚡ GATES OF OLYMPUS ⚡", 14f, gold, true)
+        )
+
+        banner.addView(
+            label("SUPER SCATTER", 13f, gold, true)
         )
 
         banner.addView(
@@ -357,16 +438,22 @@ class MainActivity : Activity() {
         )
 
         banner.addView(
-            label("АВТОМАТИЧЕСКАЯ СТАТИСТИКА ИГРЫ", 10f, muted)
+            label(
+                "СТАТИСТИКА ИГРЫ • ТЕСТОВАЯ ВЕРСИЯ",
+                10f,
+                muted
+            )
         )
 
         content.addView(banner)
+
         content.addView(
             label(" ", 4f)
         )
     }
 
     private fun controls() {
+
         content.addView(
             button("▶ НАЧАТЬ ЗАХВАТ ЭКРАНА") {
                 requestCapture()
@@ -375,9 +462,11 @@ class MainActivity : Activity() {
 
         content.addView(
             button("■ ОСТАНОВИТЬ ЗАХВАТ") {
+
                 stopService(
                     Intent(this, ScreenCaptureService::class.java)
                 )
+
                 Toast.makeText(
                     this,
                     "Остановка захвата",
@@ -388,13 +477,18 @@ class MainActivity : Activity() {
 
         content.addView(
             button("ПЛАВАЮЩЕЕ ОКНО") {
+
                 if (!Settings.canDrawOverlays(this)) {
+
                     val intent = Intent(
                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         Uri.parse("package:$packageName")
                     )
+
                     startActivity(intent)
+
                 } else {
+
                     startService(
                         Intent(this, OverlayService::class.java)
                     )
@@ -404,6 +498,7 @@ class MainActivity : Activity() {
     }
 
     private fun overview() {
+
         header()
 
         section("СТАТИСТИКА ИГРЫ")
@@ -411,7 +506,10 @@ class MainActivity : Activity() {
         val bets = spins.sumOf { it.bet }
         val wins = spins.sumOf { it.win }
         val profit = wins - bets
-        val rtp = if (bets > 0) wins / bets * 100 else 0.0
+
+        val rtp =
+            if (bets > 0) wins / bets * 100
+            else 0.0
 
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -419,12 +517,24 @@ class MainActivity : Activity() {
 
         row1.addView(
             card("СПИНЫ", spins.size.toString()),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         row1.addView(
             card("СТАВКИ", "%.2f".format(bets)),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         content.addView(row1)
@@ -435,12 +545,24 @@ class MainActivity : Activity() {
 
         row2.addView(
             card("ВЫИГРЫШИ", "%.2f".format(wins)),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         row2.addView(
             card("РЕЗУЛЬТАТ", "%.2f".format(profit)),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         content.addView(row2)
@@ -451,12 +573,24 @@ class MainActivity : Activity() {
 
         row3.addView(
             card("RTP", "%.2f%%".format(rtp)),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         row3.addView(
             card("БОНУСЫ", bonuses.size.toString()),
-            LinearLayout.LayoutParams(0, dp(90), 1f)
+            LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
         )
 
         content.addView(row3)
@@ -469,11 +603,16 @@ class MainActivity : Activity() {
 
         if (spins.isEmpty()) {
             content.addView(
-                label("Пока нет записанных спинов", 14f, muted)
+                label(
+                    "Пока нет записанных спинов",
+                    14f,
+                    muted
+                )
             )
         }
 
         spins.takeLast(5).reversed().forEachIndexed { index, s ->
+
             content.addView(
                 card(
                     "Спин ${spins.size - index}",
@@ -485,7 +624,9 @@ class MainActivity : Activity() {
     }
 
     private fun spinPage() {
+
         header()
+
         section("РУЧНОЙ УЧЁТ СПИНОВ")
 
         val bet = field("Ставка")
@@ -494,21 +635,30 @@ class MainActivity : Activity() {
         val mult = field("Множитель")
         val cascades = field("Количество каскадов")
 
-        listOf(bet, win, scatter, mult, cascades).forEach {
+        listOf(
+            bet,
+            win,
+            scatter,
+            mult,
+            cascades
+        ).forEach {
             content.addView(it)
         }
 
         content.addView(
             button("СОХРАНИТЬ СПИН") {
+
                 val b = bet.text.toString().toDoubleOrNull()
                 val w = win.text.toString().toDoubleOrNull()
 
                 if (b == null || w == null || b < 0 || w < 0) {
+
                     Toast.makeText(
                         this,
                         "Проверь ставку и выигрыш",
                         Toast.LENGTH_SHORT
                     ).show()
+
                     return@button
                 }
 
@@ -536,6 +686,7 @@ class MainActivity : Activity() {
         section("ИСТОРИЯ СПИНОВ")
 
         spins.reversed().forEachIndexed { i, s ->
+
             content.addView(
                 card(
                     "Спин ${spins.size - i}",
@@ -547,7 +698,9 @@ class MainActivity : Activity() {
     }
 
     private fun bonusPage() {
+
         header()
+
         section("УЧЁТ БОНУСОВ")
 
         val type = field("Обычный бонус / Super Bonus")
@@ -557,31 +710,44 @@ class MainActivity : Activity() {
         val payout = field("Итоговая выплата")
         val cost = field("Стоимость покупки бонуса")
 
-        listOf(type, initial, extra, mult, payout, cost).forEach {
+        listOf(
+            type,
+            initial,
+            extra,
+            mult,
+            payout,
+            cost
+        ).forEach {
             content.addView(it)
         }
 
         content.addView(
             button("СОХРАНИТЬ БОНУС") {
+
                 val p = payout.text.toString().toDoubleOrNull()
 
                 if (p == null || p < 0) {
+
                     Toast.makeText(
                         this,
                         "Укажи выплату",
                         Toast.LENGTH_SHORT
                     ).show()
+
                     return@button
                 }
 
-                val c = cost.text.toString().toDoubleOrNull() ?: 0.0
+                val c =
+                    cost.text.toString().toDoubleOrNull() ?: 0.0
 
                 if (c < 0) {
+
                     Toast.makeText(
                         this,
                         "Стоимость не может быть отрицательной",
                         Toast.LENGTH_SHORT
                     ).show()
+
                     return@button
                 }
 
@@ -610,6 +776,7 @@ class MainActivity : Activity() {
         section("ИСТОРИЯ БОНУСОВ")
 
         bonuses.reversed().forEachIndexed { i, b ->
+
             content.addView(
                 card(
                     "${b.type} №${bonuses.size - i}",
@@ -621,10 +788,13 @@ class MainActivity : Activity() {
     }
 
     private fun saveData() {
+
         val s = JSONArray()
 
         spins.forEach {
+
             s.put(JSONObject().apply {
+
                 put("bet", it.bet)
                 put("win", it.win)
                 put("scatter", it.scatter)
@@ -636,7 +806,9 @@ class MainActivity : Activity() {
         val b = JSONArray()
 
         bonuses.forEach {
+
             b.put(JSONObject().apply {
+
                 put("type", it.type)
                 put("initial", it.initial)
                 put("extra", it.extra)
@@ -653,12 +825,15 @@ class MainActivity : Activity() {
     }
 
     private fun loadData() {
+
         try {
+
             val s = JSONArray(
                 prefs.getString("spins", "[]")
             )
 
             for (i in 0 until s.length()) {
+
                 val o = s.getJSONObject(i)
 
                 spins.add(
@@ -677,6 +852,7 @@ class MainActivity : Activity() {
             )
 
             for (i in 0 until b.length()) {
+
                 val o = b.getJSONObject(i)
 
                 bonuses.add(
@@ -692,6 +868,7 @@ class MainActivity : Activity() {
             }
 
         } catch (e: Exception) {
+
             android.util.Log.e(
                 "OlympusTracker",
                 "Data loading error",
