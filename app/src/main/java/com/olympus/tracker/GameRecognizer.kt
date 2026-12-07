@@ -113,8 +113,11 @@ class GameRecognizer {
     private val currencyPattern =
         """(?:BYN|USD|EUR|RUB|KZT|BR|ВR|BР|ВР|[$€₽₸])"""
 
+    // Поддержка неправильной группировки
+    // цифр после OCR-распознавания.
+
     private val amountPattern =
-        """(?:\d{1,3}(?: \d{3})+|\d+)[.,] *\d{2}"""
+        """\d+(?: +\d+)*[.,] *\d{2}"""
 
     private val prefixMoneyPattern = Regex(
         """($currencyPattern)\s*($amountPattern)(?!\d|[.,]\d)"""
