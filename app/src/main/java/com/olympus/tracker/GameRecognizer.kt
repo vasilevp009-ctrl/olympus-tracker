@@ -98,11 +98,11 @@ class GameRecognizer {
         """\d+(?: +\d+)*(?:[.,] *\d{2}| +\d{2})"""
 
     private val prefixMoneyPattern = Regex(
-        """($currencyPattern)\s*($amountPattern)(?!\d|[.,]\d)"""
+        """($currencyPattern)\s*($amountPattern)(?!\d|[.,]\d|\s+\d)"""
     )
 
     private val suffixMoneyPattern = Regex(
-        """(?<![\d., ])($amountPattern)\s*($currencyPattern)(?!\p{L})"""
+        """(?<![\d., ])($amountPattern)(?!\s+\d)\s*($currencyPattern)(?!\p{L})"""
     )
 
     private val currencyMarkerPattern = Regex(
@@ -128,7 +128,7 @@ class GameRecognizer {
     )
 
     private val wordPattern = Regex(
-        """[\p{L}]{5,12}"""
+        """[\p{L}\d]{5,12}"""
     )
 
     fun recognize(
@@ -313,7 +313,12 @@ class GameRecognizer {
     }
 
     private fun isWinLabel(value: String): Boolean {
-        val normalized = normalizeSimilarLetters(value)
+        var normalized = normalizeSimilarLetters(value)
+
+        // OCR sometimes reads the final Cyrillic Ш as digit 1.
+        if (normalized.endsWith("1")) {
+            normalized = normalized.dropLast(1) + "Ш"
+        }
 
         if (normalized in winLabels) return true
         if (normalized.length < 6) return false
@@ -330,27 +335,33 @@ class GameRecognizer {
         val currency = normalizeCurrency(currencyText)
             ?: return null
 
-        val cleanAmount = amountText.trim()
+        val cleanAmount = amountText
+            .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
+            .trim()
 
-        val normalizedAmount = when {
-            Regex("""[.,]\s*\d{2}$""")
-                .containsMatchIn(cleanAmount) -> {
-                cleanAmount
-                    .replace(" ", "")
-                    .replace(',', '.')
-            }
+        // Explicit decimal separator is authoritative.
+        // Spaces in the integer part are grouping separators, even
+        // when OCR grouped the digits incorrectly (for example 1 00 000,00).
+        val normalizedAmount = if (
+            Regex("""[.,]\s*\d{2}$""").containsMatchIn(cleanAmount)
+        ) {
+            cleanAmount
+                .replace(" ", "")
+                .replace(',', '.')
+        } else {
+            // Recover a missing decimal separator only for a clear pattern
+            // such as "99 999 15". Do not guess for malformed groups such
+            // as "1 00 000" or for an ungrouped integer.
+            val groups = cleanAmount.split(Regex("\\s+"))
+            val recoverable = groups.size >= 2 &&
+                groups.last().length == 2 &&
+                groups.dropLast(1).all { it.length in 1..3 } &&
+                groups.drop(1).dropLast(1).all { it.length == 3 }
 
-            Regex("""\s+\d{2}$""")
-                .containsMatchIn(cleanAmount) -> {
-                cleanAmount
-                    .replace(
-                        Regex("""\s+(\d{2})$"""),
-                        ".$1"
-                    )
-                    .replace(" ", "")
-            }
+            if (!recoverable) return null
 
-            else -> cleanAmount.replace(" ", "")
+            groups.dropLast(1).joinToString("") + "." + groups.last()
         }
 
         val amount = normalizedAmount.toBigDecimalOrNull()
