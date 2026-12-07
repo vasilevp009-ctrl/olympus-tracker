@@ -1,4 +1,3 @@
-
 package com.olympus.tracker
 
 import android.graphics.Rect
@@ -40,31 +39,63 @@ class GameRecognizer {
         val currency: String
     )
 
+    private enum class MoneyType {
+        BALANCE,
+        BET,
+        WIN
+    }
+
     private val balanceLabels = listOf(
         "БАЛАНС",
         "BALANCE",
         "КРЕДИТ",
+        "КРЕДИ",
+        "РЕДИТ",
         "CREDIT"
     )
 
     private val betLabels = listOf(
         "СТАВКА",
+        "СТАВКA",
+        "CTABKA",
+        "ТАВКА",
+        "ABKA",
+        "АВКА",
         "TOTAL BET",
         "BET"
     )
 
     private val winLabels = listOf(
         "ВЫИГРЫШ",
+        "ВЫИГРЫШЬ",
+        "ВЫПЛАТА",
         "TOTAL WIN",
-        "WIN",
-        "ВЫПЛАТА"
+        "WIN"
+    )
+
+    private val allLabels =
+        (
+            balanceLabels +
+                betLabels +
+                winLabels
+        ).distinct()
+            .sortedByDescending {
+                it.length
+            }
+
+    private val labelPattern = Regex(
+        "(?<![\\p{L}\\p{N}])(?:" +
+            allLabels.joinToString("|") {
+                Regex.escape(it)
+            } +
+            ")(?!\\p{L})"
     )
 
     private val currencyPattern =
         """(?:BYN|BR|ВR|BР|ВР|USD|EUR|RUB|KZT|[$€₽₸])"""
 
     private val amountPattern =
-        """(?:\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}"""
+        """(?:\d{1,3}(?: \d{3})+|\d+)[.,] *\d{2}"""
 
     private val prefixMoneyPattern = Regex(
         """^\s*($currencyPattern)\s*($amountPattern)\s*$"""
@@ -111,20 +142,21 @@ class GameRecognizer {
 
         val text = normalize(rawText)
 
-        val balance = findMoney(
-            ordered,
-            balanceLabels
+        val moneyValues = extractMoneyValues(
+            ordered
         )
 
-        val bet = findMoney(
-            ordered,
-            betLabels
-        )
+        val balance = moneyValues[
+            MoneyType.BALANCE
+        ]
 
-        val win = findMoney(
-            ordered,
-            winLabels
-        )
+        val bet = moneyValues[
+            MoneyType.BET
+        ]
+
+        val win = moneyValues[
+            MoneyType.WIN
+        ]
 
         val currencies = listOfNotNull(
             balance?.currency,
@@ -132,19 +164,23 @@ class GameRecognizer {
             win?.currency
         ).distinct()
 
-        val currency = currencies.singleOrNull()
+        val currency =
+            currencies.singleOrNull()
 
         val currencyConflict =
             currencies.size > 1
 
         val freeSpinText = ordered
-            .map { normalize(it.text) }
+            .map {
+                normalize(it.text)
+            }
             .filter { line ->
+
                 freeSpinLabels.any {
                     line.contains(it)
                 } &&
-                !line.contains("КУПИТЬ") &&
-                !line.contains("BUY")
+                    !line.contains("КУПИТЬ") &&
+                    !line.contains("BUY")
             }
             .joinToString("\n")
 
@@ -182,8 +218,12 @@ class GameRecognizer {
         }
 
         val normalStatus =
-            text.contains("ДЕЛАЙТЕ ВАШИ СТАВКИ") ||
-            text.contains("PLACE YOUR BETS")
+            text.contains(
+                "ДЕЛАЙТЕ ВАШИ СТАВКИ"
+            ) ||
+            text.contains(
+                "PLACE YOUR BETS"
+            )
 
         val mode = when {
 
@@ -198,13 +238,15 @@ class GameRecognizer {
             normalStatus &&
                 balance != null &&
                 bet != null &&
-                !currencyConflict -> GameMode.NORMAL
+                !currencyConflict ->
+                    GameMode.NORMAL
 
             else -> GameMode.UNKNOWN
         }
 
         return GameFrame(
             timestamp = timestamp,
+
             mode = mode,
 
             balance = if (currencyConflict) {
@@ -230,10 +272,18 @@ class GameRecognizer {
             currency = currency,
 
             freeSpinsRemaining =
-                if (validCounter) remaining else null,
+                if (validCounter) {
+                    remaining
+                } else {
+                    null
+                },
 
             freeSpinsTotal =
-                if (validCounter) total else null,
+                if (validCounter) {
+                    total
+                } else {
+                    null
+                },
 
             extraFreeSpins = extra,
 
@@ -263,42 +313,119 @@ class GameRecognizer {
             .trim()
     }
 
-    private fun findMoney(
-        blocks: List<TextBlock>,
-        labels: List<String>
-    ): MoneyValue? {
+    private fun getMoneyType(
+        label: String
+    ): MoneyType? {
 
-        val results =
-            mutableListOf<MoneyValue>()
+        return when {
+
+            label in balanceLabels ->
+                MoneyType.BALANCE
+
+            label in betLabels ->
+                MoneyType.BET
+
+            label in winLabels ->
+                MoneyType.WIN
+
+            else -> null
+        }
+    }
+
+    private fun extractMoneyValues(
+        blocks: List<TextBlock>
+    ): Map<MoneyType, MoneyValue> {
+
+        val candidates =
+            mutableMapOf<
+                MoneyType,
+                MutableList<MoneyValue>
+            >()
 
         for (block in blocks) {
 
-            val text = normalize(block.text)
+            val lines = normalize(
+                block.text
+            ).lines()
 
-            val label = labels
-                .sortedByDescending {
-                    it.length
+            for (line in lines) {
+
+                val labels = labelPattern
+                    .findAll(line)
+                    .toList()
+
+                if (labels.isEmpty()) {
+                    continue
                 }
-                .firstOrNull {
-                    text.startsWith(it)
-                } ?: continue
 
-            val value = text
-                .substring(label.length)
-                .trim()
-                .trimStart(':', '=')
-                .trim()
+                for (index in labels.indices) {
 
-            val money = parseMoney(value)
+                    val current = labels[index]
 
-            if (money != null) {
-                results.add(money)
+                    val type = getMoneyType(
+                        current.value
+                    ) ?: continue
+
+                    val start =
+                        current.range.last + 1
+
+                    val end =
+                        if (index + 1 < labels.size) {
+
+                            labels[index + 1]
+                                .range.first
+
+                        } else {
+
+                            line.length
+                        }
+
+                    if (start >= end) {
+                        continue
+                    }
+
+                    val value = line
+                        .substring(start, end)
+                        .trim()
+                        .trimStart(
+                            ':',
+                            '='
+                        )
+                        .trim()
+                        .trimEnd('|')
+                        .trim()
+
+                    val money = parseMoney(
+                        value
+                    ) ?: continue
+
+                    candidates
+                        .getOrPut(type) {
+                            mutableListOf()
+                        }
+                        .add(money)
+                }
             }
         }
 
-        return results
-            .distinct()
-            .singleOrNull()
+        val result =
+            mutableMapOf<
+                MoneyType,
+                MoneyValue
+            >()
+
+        for ((type, values) in candidates) {
+
+            val unique = values.distinct()
+
+            if (unique.size == 1) {
+
+                result[type] =
+                    unique.first()
+            }
+        }
+
+        return result
     }
 
     private fun parseMoney(
@@ -350,6 +477,7 @@ class GameRecognizer {
             ?: return null
 
         if (amount < BigDecimal.ZERO) {
+
             return null
         }
 
