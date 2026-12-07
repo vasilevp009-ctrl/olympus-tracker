@@ -1,3 +1,4 @@
+
 package com.olympus.tracker
 
 import android.graphics.Rect
@@ -34,6 +35,11 @@ class GameRecognizer {
         val rawText: String
     )
 
+    private data class MoneyValue(
+        val amount: BigDecimal,
+        val currency: String
+    )
+
     private val balanceLabels = listOf(
         "БАЛАНС",
         "BALANCE",
@@ -43,15 +49,29 @@ class GameRecognizer {
 
     private val betLabels = listOf(
         "СТАВКА",
-        "BET",
-        "TOTAL BET"
+        "TOTAL BET",
+        "BET"
     )
 
     private val winLabels = listOf(
         "ВЫИГРЫШ",
-        "WIN",
         "TOTAL WIN",
+        "WIN",
         "ВЫПЛАТА"
+    )
+
+    private val currencyPattern =
+        """(?:BYN|BR|ВR|BР|ВР|USD|EUR|RUB|KZT|[$€₽₸])"""
+
+    private val amountPattern =
+        """(?:\d{1,3}(?: \d{3})+|\d+)[.,]\d{2}"""
+
+    private val prefixMoneyPattern = Regex(
+        """^\s*($currencyPattern)\s*($amountPattern)\s*$"""
+    )
+
+    private val suffixMoneyPattern = Regex(
+        """^\s*($amountPattern)\s*($currencyPattern)\s*$"""
     )
 
     private val freeSpinLabels = listOf(
@@ -60,20 +80,12 @@ class GameRecognizer {
         "ФРИСПИН",
         "БЕСПЛАТНЫХ ВРАЩЕНИЙ",
         "БЕСПЛАТНЫЕ ВРАЩЕНИЯ",
-        "БЕСПЛАТНЫХ СПИНОВ"
-    )
-
-    private val numberPattern = Regex(
-        """\d+(?:[ \u00A0]\d{3})*(?:[.,]\d+)*"""
-    )
-
-    private val multiplierPattern = Regex(
-        """(?i)(?:[xх×]\s*(\d{1,5})|(\d{1,5})\s*[xх×])"""
+        "БЕСПЛАТНЫХ СПИНОВ",
+        "БЕСПЛАТНЫЕ СПИНЫ"
     )
 
     private val fractionPattern = Regex(
-        """(\d{1,3})\s*(?:/|OF|ИЗ)\s*(\d{1,3})""",
-        RegexOption.IGNORE_CASE
+        """(\d{1,3})\s*(?:/|OF|ИЗ)\s*(\d{1,3})"""
     )
 
     private val extraPattern = Regex(
@@ -99,19 +111,45 @@ class GameRecognizer {
 
         val text = normalize(rawText)
 
-        val freeSpinBlocks = ordered.filter { block ->
-            containsAny(
-                normalize(block.text),
-                freeSpinLabels
-            )
-        }
-
-        val freeSpinText = freeSpinBlocks
-            .joinToString("\n") { it.text }
-
-        val fraction = fractionPattern.find(
-            normalize(freeSpinText)
+        val balance = findMoney(
+            ordered,
+            balanceLabels
         )
+
+        val bet = findMoney(
+            ordered,
+            betLabels
+        )
+
+        val win = findMoney(
+            ordered,
+            winLabels
+        )
+
+        val currencies = listOfNotNull(
+            balance?.currency,
+            bet?.currency,
+            win?.currency
+        ).distinct()
+
+        val currency = currencies.singleOrNull()
+
+        val currencyConflict =
+            currencies.size > 1
+
+        val freeSpinText = ordered
+            .map { normalize(it.text) }
+            .filter { line ->
+                freeSpinLabels.any {
+                    line.contains(it)
+                } &&
+                !line.contains("КУПИТЬ") &&
+                !line.contains("BUY")
+            }
+            .joinToString("\n")
+
+        val fraction =
+            fractionPattern.find(freeSpinText)
 
         val remaining = fraction
             ?.groupValues
@@ -130,22 +168,37 @@ class GameRecognizer {
             total > 0 &&
             remaining <= total
 
-        val extra = extraPattern
-            .find(freeSpinText)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.toIntOrNull()
+        val extra = if (validCounter) {
+
+            extraPattern
+                .find(freeSpinText)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+
+        } else {
+
+            null
+        }
+
+        val normalStatus =
+            text.contains("ДЕЛАЙТЕ ВАШИ СТАВКИ") ||
+            text.contains("PLACE YOUR BETS")
 
         val mode = when {
 
             validCounter &&
                 (
-                    text.contains("SUPER BONUS") ||
-                    text.contains("SUPER FREE SPINS") ||
-                    text.contains("СУПЕР БОНУС")
+                    freeSpinText.contains("SUPER") ||
+                    freeSpinText.contains("СУПЕР")
                 ) -> GameMode.SUPER_BONUS
 
             validCounter -> GameMode.BONUS
+
+            normalStatus &&
+                balance != null &&
+                bet != null &&
+                !currencyConflict -> GameMode.NORMAL
 
             else -> GameMode.UNKNOWN
         }
@@ -153,265 +206,184 @@ class GameRecognizer {
         return GameFrame(
             timestamp = timestamp,
             mode = mode,
-            balance = findMoney(
-                ordered,
-                balanceLabels
-            ),
-            bet = findMoney(
-                ordered,
-                betLabels
-            ),
-            win = findMoney(
-                ordered,
-                winLabels
-            ),
-            currency = findCurrency(text),
+
+            balance = if (currencyConflict) {
+                null
+            } else {
+                balance?.amount
+            },
+
+            bet = if (currencyConflict) {
+                null
+            } else {
+                bet?.amount?.takeIf {
+                    it > BigDecimal.ZERO
+                }
+            },
+
+            win = if (currencyConflict) {
+                null
+            } else {
+                win?.amount
+            },
+
+            currency = currency,
+
             freeSpinsRemaining =
                 if (validCounter) remaining else null,
+
             freeSpinsTotal =
                 if (validCounter) total else null,
+
             extraFreeSpins = extra,
-            multipliers = findMultipliers(text),
+
+            multipliers = emptyList(),
+
             scatterCount = null,
+
             cascades = null,
+
             rawText = rawText
         )
     }
 
-    private fun normalize(value: String): String {
+    private fun normalize(
+        value: String
+    ): String {
 
         return value
             .uppercase(Locale.ROOT)
             .replace('\u00A0', ' ')
+            .replace('\u202F', ' ')
             .replace('Ё', 'Е')
+            .replace(
+                Regex("""[ \t]+"""),
+                " "
+            )
             .trim()
-    }
-
-    private fun containsAny(
-        text: String,
-        labels: List<String>
-    ): Boolean {
-
-        return labels.any { label ->
-            text.contains(label)
-        }
     }
 
     private fun findMoney(
         blocks: List<TextBlock>,
         labels: List<String>
-    ): BigDecimal? {
+    ): MoneyValue? {
+
+        val results =
+            mutableListOf<MoneyValue>()
 
         for (block in blocks) {
 
             val text = normalize(block.text)
 
             val label = labels
-                .sortedByDescending { it.length }
+                .sortedByDescending {
+                    it.length
+                }
                 .firstOrNull {
-                    text.contains(it)
+                    text.startsWith(it)
                 } ?: continue
 
-            val afterLabel = text.substringAfter(label)
+            val value = text
+                .substring(label.length)
+                .trim()
+                .trimStart(':', '=')
+                .trim()
 
-            val direct = extractMoney(afterLabel)
+            val money = parseMoney(value)
 
-            if (direct != null) {
-                return direct
-            }
-
-            val height = block.bounds.height()
-                .coerceAtLeast(1)
-
-            val nearby = blocks.filter { candidate ->
-
-                if (candidate === block) {
-                    false
-                } else {
-
-                    val rect = candidate.bounds
-
-                    val sameRow =
-                        kotlin.math.abs(
-                            rect.centerY() -
-                                block.bounds.centerY()
-                        ) <= height
-
-                    val rightSide =
-                        rect.left >= block.bounds.right &&
-                        rect.left - block.bounds.right <=
-                            height * 8
-
-                    val below =
-                        rect.top >= block.bounds.bottom &&
-                        rect.top - block.bounds.bottom <=
-                            height * 3
-
-                    val horizontalOverlap =
-                        rect.left < block.bounds.right &&
-                        rect.right > block.bounds.left
-
-                    (sameRow && rightSide) ||
-                        (below && horizontalOverlap)
-                }
-            }.sortedBy { candidate ->
-
-                kotlin.math.abs(
-                    candidate.bounds.centerX() -
-                        block.bounds.centerX()
-                ) +
-                kotlin.math.abs(
-                    candidate.bounds.centerY() -
-                        block.bounds.centerY()
-                )
-            }
-
-            for (candidate in nearby) {
-
-                val candidateText =
-                    normalize(candidate.text)
-
-                if (
-                    containsAny(
-                        candidateText,
-                        balanceLabels +
-                            betLabels +
-                            winLabels
-                    )
-                ) {
-                    continue
-                }
-
-                val money = extractMoney(
-                    candidateText
-                )
-
-                if (money != null) {
-                    return money
-                }
+            if (money != null) {
+                results.add(money)
             }
         }
 
-        return null
-    }
-
-    private fun extractMoney(
-        value: String
-    ): BigDecimal? {
-
-        val matches = numberPattern
-            .findAll(value)
-            .toList()
-
-        if (matches.size != 1) {
-            return null
-        }
-
-        return parseMoney(
-            matches.first().value
-        )
+        return results
+            .distinct()
+            .singleOrNull()
     }
 
     private fun parseMoney(
         value: String
-    ): BigDecimal? {
+    ): MoneyValue? {
 
-        var clean = value
-            .replace(" ", "")
-            .replace("\u00A0", "")
+        val text = normalize(value)
 
-        val lastComma = clean.lastIndexOf(',')
-        val lastDot = clean.lastIndexOf('.')
+        val prefix =
+            prefixMoneyPattern.matchEntire(text)
 
-        val lastSeparator = maxOf(
-            lastComma,
-            lastDot
-        )
+        val suffix =
+            suffixMoneyPattern.matchEntire(text)
 
-        if (lastSeparator >= 0) {
+        val currencyText: String
+        val amountText: String
 
-            val decimals =
-                clean.length - lastSeparator - 1
+        when {
 
-            clean = when {
+            prefix != null -> {
 
-                decimals in 1..2 -> {
+                currencyText =
+                    prefix.groupValues[1]
 
-                    val integerPart = clean
-                        .substring(0, lastSeparator)
-                        .replace(",", "")
-                        .replace(".", "")
-
-                    val decimalPart = clean
-                        .substring(lastSeparator + 1)
-
-                    "$integerPart.$decimalPart"
-                }
-
-                decimals == 3 -> {
-
-                    clean
-                        .replace(",", "")
-                        .replace(".", "")
-                }
-
-                else -> return null
+                amountText =
+                    prefix.groupValues[2]
             }
+
+            suffix != null -> {
+
+                amountText =
+                    suffix.groupValues[1]
+
+                currencyText =
+                    suffix.groupValues[2]
+            }
+
+            else -> return null
         }
 
-        return clean
+        val currency =
+            normalizeCurrency(currencyText)
+                ?: return null
+
+        val amount = amountText
+            .replace(" ", "")
+            .replace(',', '.')
             .toBigDecimalOrNull()
-            ?.takeIf {
-                it >= BigDecimal.ZERO
-            }
+            ?: return null
+
+        if (amount < BigDecimal.ZERO) {
+            return null
+        }
+
+        return MoneyValue(
+            amount = amount,
+            currency = currency
+        )
     }
 
-    private fun findCurrency(
-        text: String
+    private fun normalizeCurrency(
+        value: String
     ): String? {
 
-        return when {
+        return when (value) {
 
-            text.contains("BYN") ||
-                text.contains("БЕЛ. РУБ") -> "BYN"
+            "BYN",
+            "BR",
+            "ВR",
+            "BР",
+            "ВР" -> "BYN"
 
-            text.contains("USD") ||
-                text.contains("$") -> "USD"
+            "USD",
+            "$" -> "USD"
 
-            text.contains("EUR") ||
-                text.contains("€") -> "EUR"
+            "EUR",
+            "€" -> "EUR"
 
-            text.contains("RUB") ||
-                text.contains("₽") -> "RUB"
+            "RUB",
+            "₽" -> "RUB"
 
-            text.contains("KZT") ||
-                text.contains("₸") -> "KZT"
+            "KZT",
+            "₸" -> "KZT"
 
             else -> null
         }
-    }
-
-    private fun findMultipliers(
-        text: String
-    ): List<Int> {
-
-        return multiplierPattern
-            .findAll(text)
-            .mapNotNull { match ->
-
-                val first = match
-                    .groupValues
-                    .getOrNull(1)
-                    ?.toIntOrNull()
-
-                val second = match
-                    .groupValues
-                    .getOrNull(2)
-                    ?.toIntOrNull()
-
-                first ?: second
-            }
-            .filter { it >= 2 }
-            .toList()
     }
 }
