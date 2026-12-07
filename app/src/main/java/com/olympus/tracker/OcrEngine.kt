@@ -1,3 +1,4 @@
+
 package com.olympus.tracker
 
 import android.content.Context
@@ -11,7 +12,6 @@ import java.io.File
 class OcrEngine(context: Context) : AutoCloseable {
 
     private val appContext = context.applicationContext
-
     private val recognizer = GameRecognizer()
 
     private var tess: TessBaseAPI? = null
@@ -27,14 +27,49 @@ class OcrEngine(context: Context) : AutoCloseable {
     companion object {
 
         private const val TAG = "OlympusOCR"
-
         private const val LANGUAGE = "rus+eng"
+        private const val SCALE = 2
 
         private val MODELS = listOf(
             "rus.traineddata",
             "eng.traineddata"
         )
     }
+
+    private data class Zone(
+        val name: String,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    )
+
+    private val zones = listOf(
+
+        Zone(
+            "BALANCE",
+            0.18f,
+            0.777f,
+            0.51f,
+            0.803f
+        ),
+
+        Zone(
+            "BET",
+            0.51f,
+            0.777f,
+            0.83f,
+            0.803f
+        ),
+
+        Zone(
+            "WIN_STATUS",
+            0.04f,
+            0.483f,
+            0.96f,
+            0.520f
+        )
+    )
 
     data class Diagnostics(
         val initialized: Boolean,
@@ -133,7 +168,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
 
             api.setPageSegMode(
-                TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+                TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
             )
 
             api.setVariable(
@@ -147,7 +182,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             Log.i(
                 TAG,
-                "OCR initialized: $LANGUAGE"
+                "Regional OCR initialized: $LANGUAGE"
             )
 
             true
@@ -191,17 +226,176 @@ class OcrEngine(context: Context) : AutoCloseable {
         }
     }
 
+    private fun getZoneRect(
+        bitmap: Bitmap,
+        zone: Zone
+    ): Rect {
+
+        val width = bitmap.width
+        val height = bitmap.height
+
+        val left = (width * zone.left)
+            .toInt()
+            .coerceIn(0, width - 1)
+
+        val top = (height * zone.top)
+            .toInt()
+            .coerceIn(0, height - 1)
+
+        val right = (width * zone.right)
+            .toInt()
+            .coerceIn(left + 1, width)
+
+        val bottom = (height * zone.bottom)
+            .toInt()
+            .coerceIn(top + 1, height)
+
+        return Rect(
+            left,
+            top,
+            right,
+            bottom
+        )
+    }
+
+    private fun recognizeZone(
+        api: TessBaseAPI,
+        bitmap: Bitmap,
+        zone: Zone
+    ): GameRecognizer.TextBlock? {
+
+        val bounds = getZoneRect(
+            bitmap,
+            zone
+        )
+
+        var cropped: Bitmap? = null
+        var enlarged: Bitmap? = null
+        var prepared: Bitmap? = null
+
+        return try {
+
+            val crop = Bitmap.createBitmap(
+                bitmap,
+                bounds.left,
+                bounds.top,
+                bounds.width(),
+                bounds.height()
+            )
+
+            cropped = crop
+
+            val scaled = Bitmap.createScaledBitmap(
+                crop,
+                crop.width * SCALE,
+                crop.height * SCALE,
+                true
+            )
+
+            enlarged = scaled
+
+            val image = if (
+                scaled.config == Bitmap.Config.ARGB_8888
+            ) {
+
+                scaled
+
+            } else {
+
+                scaled.copy(
+                    Bitmap.Config.ARGB_8888,
+                    false
+                ).also {
+                    prepared = it
+                }
+            }
+
+            api.setPageSegMode(
+                TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+            )
+
+            api.setImage(image)
+
+            val text = (
+                api.getUTF8Text() ?: ""
+            ).trim()
+
+            Log.d(
+                TAG,
+                "${zone.name}: $text"
+            )
+
+            if (text.isBlank()) {
+
+                null
+
+            } else {
+
+                GameRecognizer.TextBlock(
+                    text = text,
+                    bounds = Rect(bounds)
+                )
+            }
+
+        } finally {
+
+            try {
+                api.clear()
+            } catch (_: Exception) {
+            }
+
+            prepared?.let {
+
+                if (
+                    it !== enlarged &&
+                    it !== cropped &&
+                    it !== bitmap &&
+                    !it.isRecycled
+                ) {
+                    it.recycle()
+                }
+            }
+
+            enlarged?.let {
+
+                if (
+                    it !== cropped &&
+                    it !== bitmap &&
+                    !it.isRecycled
+                ) {
+                    it.recycle()
+                }
+            }
+
+            cropped?.let {
+
+                if (
+                    it !== bitmap &&
+                    !it.isRecycled
+                ) {
+                    it.recycle()
+                }
+            }
+        }
+    }
+
     @Synchronized
     fun recognize(
         bitmap: Bitmap,
         timestamp: Long = System.currentTimeMillis()
     ): GameRecognizer.GameFrame? {
 
-        if (closed || bitmap.isRecycled) {
+        if (
+            closed ||
+            bitmap.isRecycled ||
+            bitmap.width < 2 ||
+            bitmap.height < 2
+        ) {
             return null
         }
 
         if (!initialized && !initialize()) {
+
             failedFrames++
             return null
         }
@@ -211,96 +405,23 @@ class OcrEngine(context: Context) : AutoCloseable {
         val startedAt =
             SystemClock.elapsedRealtime()
 
-        var prepared: Bitmap? = null
-
         return try {
-
-            val image = if (
-                bitmap.config == Bitmap.Config.ARGB_8888
-            ) {
-
-                bitmap
-
-            } else {
-
-                bitmap.copy(
-                    Bitmap.Config.ARGB_8888,
-                    false
-                ).also {
-                    prepared = it
-                }
-            }
-
-            api.setImage(image)
-
-            val fullText =
-                api.getUTF8Text() ?: ""
 
             val blocks = mutableListOf<
                 GameRecognizer.TextBlock
             >()
 
-            val iterator = api.getResultIterator()
+            for (zone in zones) {
 
-            if (iterator != null) {
-
-                try {
-
-                    val level =
-                        TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
-
-                    iterator.begin()
-
-                    do {
-
-                        val text = iterator
-                            .getUTF8Text(level)
-                            ?.trim()
-
-                        val bounds = iterator
-                            .getBoundingRect(level)
-
-                        if (
-                            !text.isNullOrBlank() &&
-                            bounds != null &&
-                            bounds.width() > 0 &&
-                            bounds.height() > 0
-                        ) {
-
-                            blocks.add(
-                                GameRecognizer.TextBlock(
-                                    text = text,
-                                    bounds = Rect(bounds)
-                                )
-                            )
-                        }
-
-                    } while (
-                        iterator.next(level)
-                    )
-
-                } finally {
-
-                    iterator.delete()
-                }
-            }
-
-            if (
-                blocks.isEmpty() &&
-                fullText.isNotBlank()
-            ) {
-
-                blocks.add(
-                    GameRecognizer.TextBlock(
-                        text = fullText,
-                        bounds = Rect(
-                            0,
-                            0,
-                            image.width,
-                            image.height
-                        )
-                    )
+                val block = recognizeZone(
+                    api,
+                    bitmap,
+                    zone
                 )
+
+                if (block != null) {
+                    blocks.add(block)
+                }
             }
 
             val result = recognizer.recognize(
@@ -322,7 +443,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             Log.e(
                 TAG,
-                "Frame recognition error",
+                "Regional recognition error",
                 error
             )
 
@@ -334,8 +455,6 @@ class OcrEngine(context: Context) : AutoCloseable {
                 api.clear()
             } catch (_: Exception) {
             }
-
-            prepared?.recycle()
 
             lastDurationMs =
                 SystemClock.elapsedRealtime() -
