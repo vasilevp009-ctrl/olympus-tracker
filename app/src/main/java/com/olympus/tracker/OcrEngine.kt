@@ -1,4 +1,3 @@
-
 package com.olympus.tracker
 
 import android.content.Context
@@ -47,27 +46,19 @@ class OcrEngine(context: Context) : AutoCloseable {
     private val zones = listOf(
 
         Zone(
-            "BALANCE",
-            0.18f,
-            0.777f,
-            0.51f,
-            0.803f
-        ),
-
-        Zone(
-            "BET",
-            0.51f,
-            0.777f,
-            0.83f,
+            "FINANCE",
+            0.02f,
+            0.775f,
+            0.98f,
             0.803f
         ),
 
         Zone(
             "WIN_STATUS",
-            0.04f,
-            0.483f,
-            0.96f,
-            0.520f
+            0.02f,
+            0.480f,
+            0.98f,
+            0.525f
         )
     )
 
@@ -182,7 +173,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             Log.i(
                 TAG,
-                "Regional OCR initialized: $LANGUAGE"
+                "Finance line OCR initialized: $LANGUAGE"
             )
 
             true
