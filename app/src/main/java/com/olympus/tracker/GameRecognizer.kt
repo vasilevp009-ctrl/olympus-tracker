@@ -73,6 +73,7 @@ class GameRecognizer {
         "СВК",
         "1АВКЛ",
         "1АВКА",
+        "СТАВК",
         "TOTAL BET",
         "BET"
     )
@@ -80,7 +81,15 @@ class GameRecognizer {
     private val winLabels = listOf(
         "ВЫИГРЫШ",
         "ВЫИГРЫШЬ",
+        "ВЫИГРЫ",
+        "ВЫИГР",
+        "ВЫИГРЫШИ",
+        "ЫИГРЫШ",
+        "ИГРЫШ",
+        "ВЫИГРЬШ",
+        "ВЫИГРЬIШ",
         "ВЫПЛАТА",
+        "ВЫПЛАТ",
         "TOTAL WIN",
         "WIN"
     )
@@ -112,7 +121,7 @@ class GameRecognizer {
     )
 
     private val suffixMoneyPattern = Regex(
-        """(?<![\d.,])($amountPattern)\s*($currencyPattern)(?!\p{L})"""
+        """(?<![\d., ])($amountPattern)\s*($currencyPattern)(?!\p{L})"""
     )
 
     private val currencyMarkerPattern = Regex(
@@ -135,6 +144,10 @@ class GameRecognizer {
 
     private val extraPattern = Regex(
         """\+\s*(\d{1,3})"""
+    )
+
+    private val wordPattern = Regex(
+        """[\p{L}]{5,12}"""
     )
 
     fun recognize(
@@ -323,6 +336,7 @@ class GameRecognizer {
     ): MoneyType? {
 
         return when (label) {
+
             in balanceLabels ->
                 MoneyType.BALANCE
 
@@ -334,6 +348,92 @@ class GameRecognizer {
 
             else -> null
         }
+    }
+
+    private fun normalizeSimilarLetters(
+        value: String
+    ): String {
+
+        return value
+            .replace('A', 'А')
+            .replace('B', 'В')
+            .replace('C', 'С')
+            .replace('E', 'Е')
+            .replace('H', 'Н')
+            .replace('K', 'К')
+            .replace('M', 'М')
+            .replace('O', 'О')
+            .replace('P', 'Р')
+            .replace('T', 'Т')
+            .replace('X', 'Х')
+            .replace('Y', 'У')
+    }
+
+    private fun editDistance(
+        first: String,
+        second: String
+    ): Int {
+
+        var previous = IntArray(
+            second.length + 1
+        ) {
+            it
+        }
+
+        for (i in first.indices) {
+
+            val current = IntArray(
+                second.length + 1
+            )
+
+            current[0] = i + 1
+
+            for (j in second.indices) {
+
+                val cost =
+                    if (first[i] == second[j]) {
+                        0
+                    } else {
+                        1
+                    }
+
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + cost
+                )
+            }
+
+            previous = current
+        }
+
+        return previous[second.length]
+    }
+
+    private fun isWinLabel(
+        value: String
+    ): Boolean {
+
+        val normalized = normalizeSimilarLetters(
+            value
+        )
+
+        if (normalized in winLabels) {
+            return true
+        }
+
+        if (normalized.length < 6) {
+            return false
+        }
+
+        return editDistance(
+            normalized,
+            "ВЫИГРЫШ"
+        ) <= 1 ||
+            editDistance(
+                normalized,
+                "ВЫПЛАТА"
+            ) <= 1
     }
 
     private fun createMoneyValue(
@@ -453,8 +553,7 @@ class GameRecognizer {
                 .add(value)
         }
 
-        // Первый этап:
-        // распознавание сумм по подписям.
+        // Распознавание по известным подписям.
 
         for (line in lines) {
 
@@ -506,7 +605,9 @@ class GameRecognizer {
                     ' ',
                     ':',
                     '=',
-                    '|'
+                    '|',
+                    '-',
+                    '—'
                 )
 
                 if (cleanGap.isNotEmpty()) {
@@ -520,13 +621,7 @@ class GameRecognizer {
             }
         }
 
-        // Второй этап:
-        // восстановление пары баланс/ставка
-        // при поврежденной подписи баланса.
-        //
-        // Используем только строку с двумя
-        // корректными денежными значениями
-        // и подтвержденной подписью ставки.
+        // Восстановление пары баланс/ставка.
 
         for (line in lines) {
 
@@ -598,6 +693,7 @@ class GameRecognizer {
 
             val conflictingLabel =
                 beforeLabels.any {
+
                     val type =
                         getMoneyType(it.value)
 
@@ -627,8 +723,92 @@ class GameRecognizer {
             )
         }
 
-        // Не принимаем противоречивые
-        // денежные значения одного типа.
+        // Дополнительное распознавание
+        // поврежденной подписи выигрыша.
+
+        for (line in lines) {
+
+            if (
+                line.contains("КУПИТЬ") ||
+                line.contains("BUY") ||
+                line.contains("СТАВКИ")
+            ) {
+                continue
+            }
+
+            val tokens = findMoneyTokens(line)
+
+            if (tokens.size != 1) {
+                continue
+            }
+
+            if (
+                currencyMarkerPattern
+                    .findAll(line)
+                    .count() != 1
+            ) {
+                continue
+            }
+
+            val token = tokens.first()
+
+            val labels = labelPattern
+                .findAll(line)
+                .toList()
+
+            if (
+                labels.any {
+                    val type = getMoneyType(
+                        it.value
+                    )
+
+                    type == MoneyType.BALANCE ||
+                        type == MoneyType.BET
+                }
+            ) {
+                continue
+            }
+
+            val before = line.substring(
+                0,
+                token.start
+            )
+
+            val words = wordPattern
+                .findAll(before)
+                .toList()
+
+            val lastWord =
+                words.lastOrNull()
+                    ?: continue
+
+            if (!isWinLabel(lastWord.value)) {
+                continue
+            }
+
+            val gap = before.substring(
+                lastWord.range.last + 1
+            ).trim(
+                ' ',
+                ':',
+                '=',
+                '|',
+                '-',
+                '—'
+            )
+
+            if (gap.isNotEmpty()) {
+                continue
+            }
+
+            addCandidate(
+                MoneyType.WIN,
+                token.value
+            )
+        }
+
+        // Противоречивые значения
+        // не принимаются.
 
         val result =
             mutableMapOf<MoneyType, MoneyValue>()
