@@ -39,6 +39,12 @@ class GameRecognizer {
         val currency: String
     )
 
+    private data class MoneyToken(
+        val value: MoneyValue,
+        val start: Int,
+        val end: Int
+    )
+
     private enum class MoneyType {
         BALANCE,
         BET,
@@ -51,6 +57,8 @@ class GameRecognizer {
         "КРЕДИТ",
         "КРЕДИ",
         "РЕДИТ",
+        "КРЕД",
+        "РЕД",
         "CREDIT"
     )
 
@@ -59,8 +67,12 @@ class GameRecognizer {
         "СТАВКA",
         "CTABKA",
         "ТАВКА",
-        "ABKA",
         "АВКА",
+        "ABKA",
+        "АВК",
+        "СВК",
+        "1АВКЛ",
+        "1АВКА",
         "TOTAL BET",
         "BET"
     )
@@ -73,15 +85,13 @@ class GameRecognizer {
         "WIN"
     )
 
-    private val allLabels =
-        (
-            balanceLabels +
-                betLabels +
-                winLabels
-        ).distinct()
-            .sortedByDescending {
-                it.length
-            }
+    private val allLabels = (
+        balanceLabels +
+        betLabels +
+        winLabels
+    ).distinct().sortedByDescending {
+        it.length
+    }
 
     private val labelPattern = Regex(
         "(?<![\\p{L}\\p{N}])(?:" +
@@ -92,17 +102,21 @@ class GameRecognizer {
     )
 
     private val currencyPattern =
-        """(?:BYN|BR|ВR|BР|ВР|USD|EUR|RUB|KZT|[$€₽₸])"""
+        """(?:BYN|USD|EUR|RUB|KZT|BR|ВR|BР|ВР|[$€₽₸])"""
 
     private val amountPattern =
         """(?:\d{1,3}(?: \d{3})+|\d+)[.,] *\d{2}"""
 
     private val prefixMoneyPattern = Regex(
-        """^\s*($currencyPattern)\s*($amountPattern)\s*$"""
+        """($currencyPattern)\s*($amountPattern)(?!\d|[.,]\d)"""
     )
 
     private val suffixMoneyPattern = Regex(
-        """^\s*($amountPattern)\s*($currencyPattern)\s*$"""
+        """(?<![\d.,])($amountPattern)\s*($currencyPattern)(?!\p{L})"""
+    )
+
+    private val currencyMarkerPattern = Regex(
+        currencyPattern
     )
 
     private val freeSpinLabels = listOf(
@@ -164,18 +178,17 @@ class GameRecognizer {
             win?.currency
         ).distinct()
 
-        val currency =
-            currencies.singleOrNull()
-
         val currencyConflict =
             currencies.size > 1
+
+        val currency =
+            currencies.singleOrNull()
 
         val freeSpinText = ordered
             .map {
                 normalize(it.text)
             }
             .filter { line ->
-
                 freeSpinLabels.any {
                     line.contains(it)
                 } &&
@@ -205,15 +218,12 @@ class GameRecognizer {
             remaining <= total
 
         val extra = if (validCounter) {
-
             extraPattern
                 .find(freeSpinText)
                 ?.groupValues
                 ?.getOrNull(1)
                 ?.toIntOrNull()
-
         } else {
-
             null
         }
 
@@ -246,7 +256,6 @@ class GameRecognizer {
 
         return GameFrame(
             timestamp = timestamp,
-
             mode = mode,
 
             balance = if (currencyConflict) {
@@ -286,13 +295,9 @@ class GameRecognizer {
                 },
 
             extraFreeSpins = extra,
-
             multipliers = emptyList(),
-
             scatterCount = null,
-
             cascades = null,
-
             rawText = rawText
         )
     }
@@ -317,154 +322,24 @@ class GameRecognizer {
         label: String
     ): MoneyType? {
 
-        return when {
-
-            label in balanceLabels ->
+        return when (label) {
+            in balanceLabels ->
                 MoneyType.BALANCE
 
-            label in betLabels ->
+            in betLabels ->
                 MoneyType.BET
 
-            label in winLabels ->
+            in winLabels ->
                 MoneyType.WIN
 
             else -> null
         }
     }
 
-    private fun extractMoneyValues(
-        blocks: List<TextBlock>
-    ): Map<MoneyType, MoneyValue> {
-
-        val candidates =
-            mutableMapOf<
-                MoneyType,
-                MutableList<MoneyValue>
-            >()
-
-        for (block in blocks) {
-
-            val lines = normalize(
-                block.text
-            ).lines()
-
-            for (line in lines) {
-
-                val labels = labelPattern
-                    .findAll(line)
-                    .toList()
-
-                if (labels.isEmpty()) {
-                    continue
-                }
-
-                for (index in labels.indices) {
-
-                    val current = labels[index]
-
-                    val type = getMoneyType(
-                        current.value
-                    ) ?: continue
-
-                    val start =
-                        current.range.last + 1
-
-                    val end =
-                        if (index + 1 < labels.size) {
-
-                            labels[index + 1]
-                                .range.first
-
-                        } else {
-
-                            line.length
-                        }
-
-                    if (start >= end) {
-                        continue
-                    }
-
-                    val value = line
-                        .substring(start, end)
-                        .trim()
-                        .trimStart(
-                            ':',
-                            '='
-                        )
-                        .trim()
-                        .trimEnd('|')
-                        .trim()
-
-                    val money = parseMoney(
-                        value
-                    ) ?: continue
-
-                    candidates
-                        .getOrPut(type) {
-                            mutableListOf()
-                        }
-                        .add(money)
-                }
-            }
-        }
-
-        val result =
-            mutableMapOf<
-                MoneyType,
-                MoneyValue
-            >()
-
-        for ((type, values) in candidates) {
-
-            val unique = values.distinct()
-
-            if (unique.size == 1) {
-
-                result[type] =
-                    unique.first()
-            }
-        }
-
-        return result
-    }
-
-    private fun parseMoney(
-        value: String
+    private fun createMoneyValue(
+        amountText: String,
+        currencyText: String
     ): MoneyValue? {
-
-        val text = normalize(value)
-
-        val prefix =
-            prefixMoneyPattern.matchEntire(text)
-
-        val suffix =
-            suffixMoneyPattern.matchEntire(text)
-
-        val currencyText: String
-        val amountText: String
-
-        when {
-
-            prefix != null -> {
-
-                currencyText =
-                    prefix.groupValues[1]
-
-                amountText =
-                    prefix.groupValues[2]
-            }
-
-            suffix != null -> {
-
-                amountText =
-                    suffix.groupValues[1]
-
-                currencyText =
-                    suffix.groupValues[2]
-            }
-
-            else -> return null
-        }
 
         val currency =
             normalizeCurrency(currencyText)
@@ -477,7 +352,6 @@ class GameRecognizer {
             ?: return null
 
         if (amount < BigDecimal.ZERO) {
-
             return null
         }
 
@@ -485,6 +359,290 @@ class GameRecognizer {
             amount = amount,
             currency = currency
         )
+    }
+
+    private fun findMoneyTokens(
+        line: String
+    ): List<MoneyToken> {
+
+        val tokens =
+            mutableListOf<MoneyToken>()
+
+        for (
+            match in prefixMoneyPattern.findAll(line)
+        ) {
+
+            val value = createMoneyValue(
+                match.groupValues[2],
+                match.groupValues[1]
+            ) ?: continue
+
+            tokens.add(
+                MoneyToken(
+                    value = value,
+                    start = match.range.first,
+                    end = match.range.last + 1
+                )
+            )
+        }
+
+        for (
+            match in suffixMoneyPattern.findAll(line)
+        ) {
+
+            val start = match.range.first
+            val end = match.range.last + 1
+
+            val overlaps = tokens.any {
+                start < it.end &&
+                    end > it.start
+            }
+
+            if (overlaps) {
+                continue
+            }
+
+            val value = createMoneyValue(
+                match.groupValues[1],
+                match.groupValues[2]
+            ) ?: continue
+
+            tokens.add(
+                MoneyToken(
+                    value = value,
+                    start = start,
+                    end = end
+                )
+            )
+        }
+
+        return tokens.sortedBy {
+            it.start
+        }
+    }
+
+    private fun extractMoneyValues(
+        blocks: List<TextBlock>
+    ): Map<MoneyType, MoneyValue> {
+
+        val candidates = mutableMapOf<
+            MoneyType,
+            MutableList<MoneyValue>
+        >()
+
+        val lines = blocks.flatMap {
+            normalize(it.text).lines()
+        }
+
+        fun addCandidate(
+            type: MoneyType,
+            value: MoneyValue
+        ) {
+
+            if (
+                type == MoneyType.BET &&
+                value.amount <= BigDecimal.ZERO
+            ) {
+                return
+            }
+
+            candidates
+                .getOrPut(type) {
+                    mutableListOf()
+                }
+                .add(value)
+        }
+
+        // Первый этап:
+        // распознавание сумм по подписям.
+
+        for (line in lines) {
+
+            val tokens = findMoneyTokens(line)
+
+            if (tokens.isEmpty()) {
+                continue
+            }
+
+            val labels = labelPattern
+                .findAll(line)
+                .toList()
+
+            for (index in labels.indices) {
+
+                val label = labels[index]
+
+                val type = getMoneyType(
+                    label.value
+                ) ?: continue
+
+                val start =
+                    label.range.last + 1
+
+                val end =
+                    if (index + 1 < labels.size) {
+                        labels[index + 1].range.first
+                    } else {
+                        line.length
+                    }
+
+                val matching = tokens.filter {
+                    it.start >= start &&
+                        it.end <= end
+                }
+
+                if (matching.size != 1) {
+                    continue
+                }
+
+                val token = matching.first()
+
+                val gap = line.substring(
+                    start,
+                    token.start
+                )
+
+                val cleanGap = gap.trim(
+                    ' ',
+                    ':',
+                    '=',
+                    '|'
+                )
+
+                if (cleanGap.isNotEmpty()) {
+                    continue
+                }
+
+                addCandidate(
+                    type,
+                    token.value
+                )
+            }
+        }
+
+        // Второй этап:
+        // восстановление пары баланс/ставка
+        // при поврежденной подписи баланса.
+        //
+        // Используем только строку с двумя
+        // корректными денежными значениями
+        // и подтвержденной подписью ставки.
+
+        for (line in lines) {
+
+            val tokens = findMoneyTokens(line)
+
+            if (tokens.size != 2) {
+                continue
+            }
+
+            val markers = currencyMarkerPattern
+                .findAll(line)
+                .count()
+
+            if (markers != 2) {
+                continue
+            }
+
+            val first = tokens[0]
+            val second = tokens[1]
+
+            if (
+                first.value.currency !=
+                second.value.currency
+            ) {
+                continue
+            }
+
+            if (
+                second.value.amount <=
+                BigDecimal.ZERO
+            ) {
+                continue
+            }
+
+            val between = line.substring(
+                first.end,
+                second.start
+            )
+
+            val labels = labelPattern
+                .findAll(between)
+                .toList()
+
+            val hasBetLabel = labels.any {
+                getMoneyType(it.value) ==
+                    MoneyType.BET
+            }
+
+            val hasOtherLabel = labels.any {
+                getMoneyType(it.value) !=
+                    MoneyType.BET
+            }
+
+            if (
+                !hasBetLabel ||
+                hasOtherLabel
+            ) {
+                continue
+            }
+
+            val before = line.substring(
+                0,
+                first.start
+            )
+
+            val beforeLabels = labelPattern
+                .findAll(before)
+                .toList()
+
+            val conflictingLabel =
+                beforeLabels.any {
+                    val type =
+                        getMoneyType(it.value)
+
+                    type == MoneyType.WIN ||
+                        type == MoneyType.BET
+                }
+
+            if (conflictingLabel) {
+                continue
+            }
+
+            if (
+                before.contains("КУПИТЬ") ||
+                before.contains("BUY")
+            ) {
+                continue
+            }
+
+            addCandidate(
+                MoneyType.BALANCE,
+                first.value
+            )
+
+            addCandidate(
+                MoneyType.BET,
+                second.value
+            )
+        }
+
+        // Не принимаем противоречивые
+        // денежные значения одного типа.
+
+        val result =
+            mutableMapOf<MoneyType, MoneyValue>()
+
+        for ((type, values) in candidates) {
+
+            val unique = values.distinct()
+
+            if (unique.size == 1) {
+                result[type] = unique.first()
+            }
+        }
+
+        return result
     }
 
     private fun normalizeCurrency(
