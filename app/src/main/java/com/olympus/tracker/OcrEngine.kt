@@ -1,4 +1,3 @@
-
 package com.olympus.tracker
 
 import android.content.Context
@@ -25,9 +24,13 @@ class OcrEngine(context: Context) : AutoCloseable {
     private var lastError: String? = null
 
     companion object {
+
         private const val TAG = "OlympusOCR"
         private const val LANGUAGE = "rus+eng"
-        private const val SCALE = 3
+
+        private const val SCALE = 2
+
+        private const val GAME_SCALE = 1
 
         private val MODELS = listOf(
             "rus.traineddata",
@@ -88,6 +91,31 @@ class OcrEngine(context: Context) : AutoCloseable {
         RegexOption.IGNORE_CASE
     )
 
+    private val amountPattern =
+        """\d+(?:[ \u00A0\u202F]+\d+)*(?:[.,]\s*\d{2}|[ \u00A0\u202F]+\d{2})"""
+
+    private val prefixRegex = Regex(
+        """(${currencyPattern.pattern})\s*($amountPattern)(?!\d|[.,]\d|\s+\d)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val suffixRegex = Regex(
+        """(?<![\d., ])($amountPattern)\s*(${currencyPattern.pattern})(?!\p{L})""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val spacesRegex = Regex(
+        """[ \t]+"""
+    )
+
+    private val allSpacesRegex = Regex(
+        """[\s\u00A0\u202F]+"""
+    )
+
+    private val validAmountRegex = Regex(
+        """\d+\.\d{2}"""
+    )
+
     data class Diagnostics(
         val initialized: Boolean,
         val processedFrames: Long,
@@ -117,6 +145,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             )
 
             if (!tessdata.exists()) {
+
                 check(tessdata.mkdirs()) {
                     "Cannot create OCR directory"
                 }
@@ -190,7 +219,10 @@ class OcrEngine(context: Context) : AutoCloseable {
             initialized = true
             lastError = null
 
-            Log.i(TAG, "OCR initialized")
+            Log.i(
+                TAG,
+                "OCR initialized | FAST_REGIONAL_V64"
+            )
 
             true
 
@@ -207,7 +239,11 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastError =
                 error.message ?: error.javaClass.simpleName
 
-            Log.e(TAG, "OCR initialization error", error)
+            Log.e(
+                TAG,
+                "OCR initialization error",
+                error
+            )
 
             false
 
@@ -219,7 +255,11 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastError =
                 error.message ?: error.javaClass.simpleName
 
-            Log.e(TAG, "OCR native library error", error)
+            Log.e(
+                TAG,
+                "OCR native library error",
+                error
+            )
 
             false
         }
@@ -249,23 +289,24 @@ class OcrEngine(context: Context) : AutoCloseable {
             .toInt()
             .coerceIn(top + 1, height)
 
-        return Rect(left, top, right, bottom)
+        return Rect(
+            left,
+            top,
+            right,
+            bottom
+        )
     }
 
-    private fun normalizeText(text: String): String {
+    private fun normalizeText(
+        text: String
+    ): String {
 
         return text
             .replace('\u00A0', ' ')
             .replace('\u202F', ' ')
-            .replace(
-                Regex("""[ \t]+"""),
-                " "
-            )
+            .replace(spacesRegex, " ")
             .trim()
     }
-
-    // Исправлено: принимаются валюта до суммы
-    // и валюта после суммы.
 
     private fun extractSingleMoney(
         text: String
@@ -273,24 +314,13 @@ class OcrEngine(context: Context) : AutoCloseable {
 
         val normalized = normalizeText(text)
 
-        val amountPattern =
-            """\d+(?:[ \u00A0\u202F]+\d+)*(?:[.,]\s*\d{2}|[ \u00A0\u202F]+\d{2})"""
-
-        val prefixRegex = Regex(
-            """(${currencyPattern.pattern})\s*($amountPattern)(?!\d|[.,]\d|\s+\d)""",
-            RegexOption.IGNORE_CASE
-        )
-
-        val suffixRegex = Regex(
-            """(?<![\d., ])($amountPattern)\s*(${currencyPattern.pattern})(?!\p{L})""",
-            RegexOption.IGNORE_CASE
-        )
-
         val currencyCount = currencyPattern
             .findAll(normalized)
             .count()
 
-        if (currencyCount != 1) return null
+        if (currencyCount != 1) {
+            return null
+        }
 
         val prefixMatches =
             prefixRegex.findAll(normalized).toList()
@@ -299,7 +329,8 @@ class OcrEngine(context: Context) : AutoCloseable {
             suffixRegex.findAll(normalized).toList()
 
         if (
-            prefixMatches.size + suffixMatches.size != 1
+            prefixMatches.size +
+            suffixMatches.size != 1
         ) {
             return null
         }
@@ -318,10 +349,7 @@ class OcrEngine(context: Context) : AutoCloseable {
                 ?: return null
 
         val cleanAmount = amountText
-            .replace(
-                Regex("""[\s\u00A0\u202F]+"""),
-                ""
-            )
+            .replace(allSpacesRegex, "")
 
         val normalizedAmount = if (
             cleanAmount.contains(".") ||
@@ -333,7 +361,7 @@ class OcrEngine(context: Context) : AutoCloseable {
         } else {
 
             val groups = amountText.split(
-                Regex("""[\s\u00A0\u202F]+""")
+                allSpacesRegex
             )
 
             if (
@@ -349,7 +377,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
         if (
             !normalizedAmount.matches(
-                Regex("""\d+\.\d{2}""")
+                validAmountRegex
             )
         ) {
             return null
@@ -358,6 +386,10 @@ class OcrEngine(context: Context) : AutoCloseable {
         return "${currency.uppercase()} $normalizedAmount"
     }
 
+    // Быстрая обработка контраста.
+    // Работаем с исходным размером области,
+    // до увеличения изображения.
+
     private fun prepareContrast(
         source: Bitmap
     ): Bitmap {
@@ -365,7 +397,9 @@ class OcrEngine(context: Context) : AutoCloseable {
         val width = source.width
         val height = source.height
 
-        val pixels = IntArray(width * height)
+        val pixels = IntArray(
+            width * height
+        )
 
         source.getPixels(
             pixels,
@@ -379,22 +413,34 @@ class OcrEngine(context: Context) : AutoCloseable {
 
         val histogram = IntArray(256)
 
+        var darkPixels = 0
+
         for (index in pixels.indices) {
 
             val color = pixels[index]
 
-            val red = Color.red(color)
-            val green = Color.green(color)
-            val blue = Color.blue(color)
+            val red =
+                (color ushr 16) and 255
+
+            val green =
+                (color ushr 8) and 255
+
+            val blue =
+                color and 255
 
             val gray = (
-                red * 299 +
-                green * 587 +
-                blue * 114
-            ) / 1000
+                red * 77 +
+                green * 150 +
+                blue * 29
+            ) ushr 8
 
             pixels[index] = gray
+
             histogram[gray]++
+
+            if (gray < 128) {
+                darkPixels++
+            }
         }
 
         val cutoff = (
@@ -410,6 +456,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             count += histogram[value]
 
             if (count > cutoff) {
+
                 low = value
                 break
             }
@@ -422,6 +469,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             count += histogram[value]
 
             if (count > cutoff) {
+
                 high = value
                 break
             }
@@ -431,31 +479,36 @@ class OcrEngine(context: Context) : AutoCloseable {
             high - low
         ).coerceAtLeast(32)
 
-        var darkPixels = 0
-
-        for (gray in pixels) {
-            if (gray < 128) darkPixels++
-        }
-
         val invert =
             darkPixels > pixels.size / 2
 
-        for (index in pixels.indices) {
+        // Таблица преобразования яркости.
+        // Вместо повторных вычислений
+        // для каждого пикселя.
+
+        val lookup = IntArray(256)
+
+        for (value in 0..255) {
 
             var gray = (
-                (pixels[index] - low) *
-                    255 / range
+                (value - low) * 255 / range
             ).coerceIn(0, 255)
 
             if (invert) {
                 gray = 255 - gray
             }
 
-            pixels[index] = Color.rgb(
+            lookup[value] = Color.rgb(
                 gray,
                 gray,
                 gray
             )
+        }
+
+        for (index in pixels.indices) {
+
+            pixels[index] =
+                lookup[pixels[index]]
         }
 
         return Bitmap.createBitmap(
@@ -476,11 +529,21 @@ class OcrEngine(context: Context) : AutoCloseable {
             TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
     ): GameRecognizer.TextBlock? {
 
-        val bounds = getZoneRect(bitmap, zone)
+        val startedAt =
+            SystemClock.elapsedRealtime()
+
+        val bounds = getZoneRect(
+            bitmap,
+            zone
+        )
 
         var cropped: Bitmap? = null
-        var enlarged: Bitmap? = null
         var prepared: Bitmap? = null
+        var enlarged: Bitmap? = null
+
+        var preparationMs = 0L
+        var recognitionMs = 0L
+        var imagePixels = 0L
 
         return try {
 
@@ -494,30 +557,25 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             cropped = crop
 
-            val scaled = Bitmap.createScaledBitmap(
-                crop,
-                crop.width * scale,
-                crop.height * scale,
-                true
-            )
+            // Сначала контраст,
+            // затем масштабирование.
 
-            enlarged = scaled
+            val base = if (contrast) {
 
-            val image = if (contrast) {
-
-                prepareContrast(scaled).also {
+                prepareContrast(crop).also {
                     prepared = it
                 }
 
             } else if (
-                scaled.config == Bitmap.Config.ARGB_8888
+                crop.config ==
+                    Bitmap.Config.ARGB_8888
             ) {
 
-                scaled
+                crop
 
             } else {
 
-                scaled.copy(
+                crop.copy(
                     Bitmap.Config.ARGB_8888,
                     false
                 ).also {
@@ -525,14 +583,54 @@ class OcrEngine(context: Context) : AutoCloseable {
                 }
             }
 
-            api.setPageSegMode(pageSegMode)
+            // При масштабе 1 дополнительное
+            // изображение не создаётся.
+
+            val image = if (scale > 1) {
+
+                Bitmap.createScaledBitmap(
+                    base,
+                    base.width * scale,
+                    base.height * scale,
+                    true
+                ).also {
+                    enlarged = it
+                }
+
+            } else {
+
+                base
+            }
+
+            imagePixels =
+                image.width.toLong() *
+                    image.height.toLong()
+
+            preparationMs =
+                SystemClock.elapsedRealtime() -
+                    startedAt
+
+            val recognitionStartedAt =
+                SystemClock.elapsedRealtime()
+
+            api.setPageSegMode(
+                pageSegMode
+            )
+
             api.setImage(image)
 
             val text = (
                 api.getUTF8Text() ?: ""
             ).trim()
 
-            Log.d(TAG, "${zone.name}: $text")
+            recognitionMs =
+                SystemClock.elapsedRealtime() -
+                    recognitionStartedAt
+
+            Log.d(
+                TAG,
+                "${zone.name}: $text"
+            )
 
             if (text.isBlank()) {
 
@@ -553,10 +651,10 @@ class OcrEngine(context: Context) : AutoCloseable {
             } catch (_: Exception) {
             }
 
-            prepared?.let {
+            enlarged?.let {
 
                 if (
-                    it !== enlarged &&
+                    it !== prepared &&
                     it !== cropped &&
                     it !== bitmap &&
                     !it.isRecycled
@@ -565,7 +663,7 @@ class OcrEngine(context: Context) : AutoCloseable {
                 }
             }
 
-            enlarged?.let {
+            prepared?.let {
 
                 if (
                     it !== cropped &&
@@ -585,6 +683,20 @@ class OcrEngine(context: Context) : AutoCloseable {
                     it.recycle()
                 }
             }
+
+            val totalMs =
+                SystemClock.elapsedRealtime() -
+                    startedAt
+
+            Log.d(
+                TAG,
+                "OCR_ZONE | " +
+                    "NAME=${zone.name} | " +
+                    "PIXELS=$imagePixels | " +
+                    "PREP=${preparationMs}ms | " +
+                    "OCR=${recognitionMs}ms | " +
+                    "TOTAL=${totalMs}ms"
+            )
         }
     }
 
@@ -611,6 +723,9 @@ class OcrEngine(context: Context) : AutoCloseable {
                 timestamp
             )
 
+        // Если обе суммы уже распознаны,
+        // повторный OCR не выполняем.
+
         if (
             originalResult.balance != null &&
             originalResult.bet != null
@@ -621,13 +736,17 @@ class OcrEngine(context: Context) : AutoCloseable {
         val balanceBlock = recognizeZone(
             api,
             bitmap,
-            balanceZone
+            balanceZone,
+            contrast = true,
+            scale = 2
         )
 
         val betBlock = recognizeZone(
             api,
             bitmap,
-            betZone
+            betZone,
+            contrast = true,
+            scale = 2
         )
 
         val balanceMoney = balanceBlock
@@ -732,6 +851,7 @@ class OcrEngine(context: Context) : AutoCloseable {
         }
 
         if (!initialized && !initialize()) {
+
             failedFrames++
             return null
         }
@@ -754,32 +874,44 @@ class OcrEngine(context: Context) : AutoCloseable {
                     timestamp
                 )
 
-            blocks.addAll(financeBlocks)
-
-            val gameBlock = recognizeZone(
-                api,
-                bitmap,
-                gameZone,
-                contrast = true,
-                scale = 2,
-                pageSegMode =
-                    TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+            blocks.addAll(
+                financeBlocks
             )
 
-            if (gameBlock != null) {
-                blocks.add(gameBlock)
-            }
+            // Маленькая область выигрыша.
+            // Масштаб уменьшен с 3 до 2.
 
             val winBlock = recognizeZone(
                 api,
                 bitmap,
                 winZone,
                 contrast = true,
-                scale = 3
+                scale = 2
             )
 
             if (winBlock != null) {
+
                 blocks.add(winBlock)
+            }
+
+            // Большая игровая область.
+            // Без увеличения изображения.
+            // Сохраняем распознавание текста
+            // бонусов и игровых событий.
+
+            val gameBlock = recognizeZone(
+                api,
+                bitmap,
+                gameZone,
+                contrast = true,
+                scale = GAME_SCALE,
+                pageSegMode =
+                    TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+            )
+
+            if (gameBlock != null) {
+
+                blocks.add(gameBlock)
             }
 
             val result = recognizer.recognize(
@@ -822,6 +954,14 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastDurationMs =
                 SystemClock.elapsedRealtime() -
                     startedAt
+
+            Log.d(
+                TAG,
+                "OCR_FRAME | " +
+                    "PROCESSED=$processedFrames | " +
+                    "ERRORS=$failedFrames | " +
+                    "TIME=${lastDurationMs}ms"
+            )
         }
     }
 
