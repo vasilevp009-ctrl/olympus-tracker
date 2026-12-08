@@ -27,10 +27,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
         private const val TAG = "OlympusOCR"
         private const val LANGUAGE = "rus+eng"
-
         private const val SCALE = 2
-
-        private const val GAME_SCALE = 1
 
         private val MODELS = listOf(
             "rus.traineddata",
@@ -68,14 +65,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         0.775f,
         0.98f,
         0.803f
-    )
-
-    private val gameZone = Zone(
-        "GAME_AREA",
-        0.02f,
-        0.10f,
-        0.98f,
-        0.75f
     )
 
     private val winZone = Zone(
@@ -221,7 +210,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             Log.i(
                 TAG,
-                "OCR initialized | FAST_REGIONAL_V64"
+                "OCR initialized | FAST_FINANCE_V65"
             )
 
             true
@@ -386,10 +375,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         return "${currency.uppercase()} $normalizedAmount"
     }
 
-    // Быстрая обработка контраста.
-    // Работаем с исходным размером области,
-    // до увеличения изображения.
-
     private fun prepareContrast(
         source: Bitmap
     ): Bitmap {
@@ -482,10 +467,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         val invert =
             darkPixels > pixels.size / 2
 
-        // Таблица преобразования яркости.
-        // Вместо повторных вычислений
-        // для каждого пикселя.
-
         val lookup = IntArray(256)
 
         for (value in 0..255) {
@@ -557,9 +538,6 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             cropped = crop
 
-            // Сначала контраст,
-            // затем масштабирование.
-
             val base = if (contrast) {
 
                 prepareContrast(crop).also {
@@ -582,9 +560,6 @@ class OcrEngine(context: Context) : AutoCloseable {
                     prepared = it
                 }
             }
-
-            // При масштабе 1 дополнительное
-            // изображение не создаётся.
 
             val image = if (scale > 1) {
 
@@ -722,9 +697,6 @@ class OcrEngine(context: Context) : AutoCloseable {
                 originalBlocks,
                 timestamp
             )
-
-        // Если обе суммы уже распознаны,
-        // повторный OCR не выполняем.
 
         if (
             originalResult.balance != null &&
@@ -867,6 +839,9 @@ class OcrEngine(context: Context) : AutoCloseable {
                 GameRecognizer.TextBlock
             >()
 
+            // Основная финансовая строка.
+            // Баланс и ставка.
+
             val financeBlocks =
                 recognizeFinance(
                     api,
@@ -878,8 +853,8 @@ class OcrEngine(context: Context) : AutoCloseable {
                 financeBlocks
             )
 
-            // Маленькая область выигрыша.
-            // Масштаб уменьшен с 3 до 2.
+            // Выигрыш и игровой статус.
+            // Только небольшая область экрана.
 
             val winBlock = recognizeZone(
                 api,
@@ -894,25 +869,15 @@ class OcrEngine(context: Context) : AutoCloseable {
                 blocks.add(winBlock)
             }
 
-            // Большая игровая область.
-            // Без увеличения изображения.
-            // Сохраняем распознавание текста
-            // бонусов и игровых событий.
-
-            val gameBlock = recognizeZone(
-                api,
-                bitmap,
-                gameZone,
-                contrast = true,
-                scale = GAME_SCALE,
-                pageSegMode =
-                    TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
-            )
-
-            if (gameBlock != null) {
-
-                blocks.add(gameBlock)
-            }
+            // FAST_FINANCE_V65:
+            // Большая игровая область исключена
+            // из постоянного OCR.
+            //
+            // Распознавание бонусов и множителей
+            // будет реализовано отдельным циклом.
+            //
+            // Нераспознанные значения остаются null.
+            // Старые суммы не подставляются.
 
             val result = recognizer.recognize(
                 blocks,
@@ -958,6 +923,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             Log.d(
                 TAG,
                 "OCR_FRAME | " +
+                    "VERSION=65 | " +
                     "PROCESSED=$processedFrames | " +
                     "ERRORS=$failedFrames | " +
                     "TIME=${lastDurationMs}ms"
