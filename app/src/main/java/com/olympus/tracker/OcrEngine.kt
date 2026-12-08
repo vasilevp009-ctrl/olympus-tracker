@@ -24,10 +24,14 @@ class OcrEngine(context: Context) : AutoCloseable {
     private var lastDurationMs = 0L
     private var lastError: String? = null
 
+    private var lastGameOcrAt = 0L
+    private var cachedGameText: String? = null
+
     companion object {
         private const val TAG = "OlympusOCR"
         private const val LANGUAGE = "rus+eng"
         private const val SCALE = 3
+        private const val GAME_OCR_INTERVAL_MS = 1_000L
 
         private val MODELS = listOf(
             "rus.traineddata",
@@ -67,7 +71,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         0.803f
     )
 
-    // Центральная область игрового поля.
     private val gameZone = Zone(
         "GAME_AREA",
         0.02f,
@@ -194,10 +197,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             initialized = true
             lastError = null
 
-            Log.i(
-                TAG,
-                "OCR initialized"
-            )
+            Log.i(TAG, "OCR initialized")
 
             true
 
@@ -214,11 +214,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastError =
                 error.message ?: error.javaClass.simpleName
 
-            Log.e(
-                TAG,
-                "OCR initialization error",
-                error
-            )
+            Log.e(TAG, "OCR initialization error", error)
 
             false
 
@@ -230,11 +226,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastError =
                 error.message ?: error.javaClass.simpleName
 
-            Log.e(
-                TAG,
-                "OCR native library error",
-                error
-            )
+            Log.e(TAG, "OCR native library error", error)
 
             false
         }
@@ -264,31 +256,19 @@ class OcrEngine(context: Context) : AutoCloseable {
             .toInt()
             .coerceIn(top + 1, height)
 
-        return Rect(
-            left,
-            top,
-            right,
-            bottom
-        )
+        return Rect(left, top, right, bottom)
     }
 
-    private fun normalizeText(
-        text: String
-    ): String {
+    private fun normalizeText(text: String): String {
 
         return text
             .replace('\u00A0', ' ')
             .replace('\u202F', ' ')
-            .replace(
-                Regex("""[ \t]+"""),
-                " "
-            )
+            .replace(Regex("""[ \t]+"""), " ")
             .trim()
     }
 
-    private fun extractSingleMoney(
-        text: String
-    ): String? {
+    private fun extractSingleMoney(text: String): String? {
 
         val normalized = normalizeText(text)
 
@@ -300,26 +280,19 @@ class OcrEngine(context: Context) : AutoCloseable {
             .findAll(normalized)
             .count()
 
-        if (
-            matches.size != 1 ||
-            markers != 1
-        ) {
+        if (matches.size != 1 || markers != 1) {
             return null
         }
 
         return matches.first().value
     }
 
-    private fun prepareContrast(
-        source: Bitmap
-    ): Bitmap {
+    private fun prepareContrast(source: Bitmap): Bitmap {
 
         val width = source.width
         val height = source.height
 
-        val pixels = IntArray(
-            width * height
-        )
+        val pixels = IntArray(width * height)
 
         source.getPixels(
             pixels,
@@ -351,9 +324,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             histogram[gray]++
         }
 
-        val cutoff = (
-            pixels.size * 0.02
-        ).toInt()
+        val cutoff = (pixels.size * 0.02).toInt()
 
         var low = 0
         var high = 255
@@ -381,9 +352,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
         }
 
-        val range = (
-            high - low
-        ).coerceAtLeast(32)
+        val range = (high - low).coerceAtLeast(32)
 
         var darkPixels = 0
 
@@ -393,25 +362,19 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
         }
 
-        val invert =
-            darkPixels > pixels.size / 2
+        val invert = darkPixels > pixels.size / 2
 
         for (index in pixels.indices) {
 
             var gray = (
-                (pixels[index] - low) *
-                    255 / range
+                (pixels[index] - low) * 255 / range
             ).coerceIn(0, 255)
 
             if (invert) {
                 gray = 255 - gray
             }
 
-            pixels[index] = Color.rgb(
-                gray,
-                gray,
-                gray
-            )
+            pixels[index] = Color.rgb(gray, gray, gray)
         }
 
         return Bitmap.createBitmap(
@@ -432,10 +395,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
     ): GameRecognizer.TextBlock? {
 
-        val bounds = getZoneRect(
-            bitmap,
-            zone
-        )
+        val bounds = getZoneRect(bitmap, zone)
 
         var cropped: Bitmap? = null
         var enlarged: Bitmap? = null
@@ -487,21 +447,13 @@ class OcrEngine(context: Context) : AutoCloseable {
             api.setPageSegMode(pageSegMode)
             api.setImage(image)
 
-            val text = (
-                api.getUTF8Text() ?: ""
-            ).trim()
+            val text = (api.getUTF8Text() ?: "").trim()
 
-            Log.d(
-                TAG,
-                "${zone.name}: $text"
-            )
+            Log.d(TAG, "${zone.name}: $text")
 
             if (text.isBlank()) {
-
                 null
-
             } else {
-
                 GameRecognizer.TextBlock(
                     text = text,
                     bounds = Rect(bounds)
@@ -516,7 +468,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
 
             prepared?.let {
-
                 if (
                     it !== enlarged &&
                     it !== cropped &&
@@ -528,7 +479,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
 
             enlarged?.let {
-
                 if (
                     it !== cropped &&
                     it !== bitmap &&
@@ -539,7 +489,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
 
             cropped?.let {
-
                 if (
                     it !== bitmap &&
                     !it.isRecycled
@@ -564,14 +513,12 @@ class OcrEngine(context: Context) : AutoCloseable {
             scale = 2
         )
 
-        val originalBlocks =
-            listOfNotNull(original)
+        val originalBlocks = listOfNotNull(original)
 
-        val originalResult =
-            recognizer.recognize(
-                originalBlocks,
-                timestamp
-            )
+        val originalResult = recognizer.recognize(
+            originalBlocks,
+            timestamp
+        )
 
         if (
             originalResult.balance != null &&
@@ -593,18 +540,12 @@ class OcrEngine(context: Context) : AutoCloseable {
         )
 
         val balanceMoney = balanceBlock
-            ?.let {
-                extractSingleMoney(it.text)
-            }
+            ?.let { extractSingleMoney(it.text) }
 
         val betMoney = betBlock
-            ?.let {
-                extractSingleMoney(it.text)
-            }
+            ?.let { extractSingleMoney(it.text) }
 
-        val blocks = mutableListOf<
-            GameRecognizer.TextBlock
-        >()
+        val blocks = mutableListOf<GameRecognizer.TextBlock>()
 
         if (original != null) {
             blocks.add(original)
@@ -617,30 +558,20 @@ class OcrEngine(context: Context) : AutoCloseable {
             betBlock != null
         ) {
 
-            val balanceCandidate =
-                GameRecognizer.TextBlock(
-                    text = "БАЛАНС $balanceMoney",
-                    bounds = Rect(
-                        balanceBlock.bounds
-                    )
-                )
+            val balanceCandidate = GameRecognizer.TextBlock(
+                text = "БАЛАНС $balanceMoney",
+                bounds = Rect(balanceBlock.bounds)
+            )
 
-            val betCandidate =
-                GameRecognizer.TextBlock(
-                    text = "СТАВКА $betMoney",
-                    bounds = Rect(
-                        betBlock.bounds
-                    )
-                )
+            val betCandidate = GameRecognizer.TextBlock(
+                text = "СТАВКА $betMoney",
+                bounds = Rect(betBlock.bounds)
+            )
 
-            val regionalResult =
-                recognizer.recognize(
-                    listOf(
-                        balanceCandidate,
-                        betCandidate
-                    ),
-                    timestamp
-                )
+            val regionalResult = recognizer.recognize(
+                listOf(balanceCandidate, betCandidate),
+                timestamp
+            )
 
             val validPair =
                 regionalResult.balance != null &&
@@ -649,18 +580,15 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             val balanceAgrees =
                 originalResult.balance == null ||
-                originalResult.balance ==
-                    regionalResult.balance
+                originalResult.balance == regionalResult.balance
 
             val betAgrees =
                 originalResult.bet == null ||
-                originalResult.bet ==
-                    regionalResult.bet
+                originalResult.bet == regionalResult.bet
 
             val currencyAgrees =
                 originalResult.currency == null ||
-                originalResult.currency ==
-                    regionalResult.currency
+                originalResult.currency == regionalResult.currency
 
             if (
                 validPair &&
@@ -672,10 +600,7 @@ class OcrEngine(context: Context) : AutoCloseable {
                 blocks.add(balanceCandidate)
                 blocks.add(betCandidate)
 
-                Log.d(
-                    TAG,
-                    "Regional finance pair accepted"
-                )
+                Log.d(TAG, "Regional finance pair accepted")
             }
         }
 
@@ -704,39 +629,50 @@ class OcrEngine(context: Context) : AutoCloseable {
 
         val api = tess ?: return null
 
-        val startedAt =
-            SystemClock.elapsedRealtime()
+        val startedAt = SystemClock.elapsedRealtime()
 
         return try {
 
-            val blocks = mutableListOf<
-                GameRecognizer.TextBlock
-            >()
+            val blocks = mutableListOf<GameRecognizer.TextBlock>()
 
-            val financeBlocks =
-                recognizeFinance(
-                    api,
-                    bitmap,
-                    timestamp
-                )
-
-            blocks.addAll(
-                financeBlocks
-            )
-
-            // Поиск отдельных надписей на игровом поле.
-            val gameBlock = recognizeZone(
+            val financeBlocks = recognizeFinance(
                 api,
                 bitmap,
-                gameZone,
-                contrast = true,
-                scale = 2,
-                pageSegMode =
-                    TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+                timestamp
             )
 
-            if (gameBlock != null) {
-                blocks.add(gameBlock)
+            blocks.addAll(financeBlocks)
+
+            // Игровую область проверяем раз в секунду.
+            val elapsed = SystemClock.elapsedRealtime()
+
+            if (
+                lastGameOcrAt == 0L ||
+                elapsed - lastGameOcrAt >= GAME_OCR_INTERVAL_MS
+            ) {
+
+                val gameBlock = recognizeZone(
+                    api,
+                    bitmap,
+                    gameZone,
+                    contrast = true,
+                    scale = 2,
+                    pageSegMode =
+                        TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+                )
+
+                cachedGameText = gameBlock?.text
+                lastGameOcrAt = elapsed
+            }
+
+            cachedGameText?.let { cachedText ->
+
+                blocks.add(
+                    GameRecognizer.TextBlock(
+                        text = cachedText,
+                        bounds = getZoneRect(bitmap, gameZone)
+                    )
+                )
             }
 
             val winBlock = recognizeZone(
@@ -768,11 +704,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             lastError =
                 error.message ?: error.javaClass.simpleName
 
-            Log.e(
-                TAG,
-                "Regional recognition error",
-                error
-            )
+            Log.e(TAG, "Regional recognition error", error)
 
             null
 
@@ -784,8 +716,7 @@ class OcrEngine(context: Context) : AutoCloseable {
             }
 
             lastDurationMs =
-                SystemClock.elapsedRealtime() -
-                    startedAt
+                SystemClock.elapsedRealtime() - startedAt
         }
     }
 
@@ -811,21 +742,14 @@ class OcrEngine(context: Context) : AutoCloseable {
         closed = true
 
         try {
-
             tess?.recycle()
-
         } catch (error: Exception) {
-
-            Log.e(
-                TAG,
-                "OCR release error",
-                error
-            )
-
+            Log.e(TAG, "OCR release error", error)
         } finally {
-
             tess = null
             initialized = false
+            lastGameOcrAt = 0L
+            cachedGameText = null
         }
     }
 }
