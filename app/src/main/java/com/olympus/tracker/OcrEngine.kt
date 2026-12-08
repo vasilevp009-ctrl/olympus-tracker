@@ -67,6 +67,15 @@ class OcrEngine(context: Context) : AutoCloseable {
         0.803f
     )
 
+    // Центральная область игрового поля.
+    private val gameZone = Zone(
+        "GAME_AREA",
+        0.02f,
+        0.10f,
+        0.98f,
+        0.75f
+    )
+
     private val winZone = Zone(
         "WIN_STATUS",
         0.02f,
@@ -95,7 +104,6 @@ class OcrEngine(context: Context) : AutoCloseable {
     fun initialize(): Boolean {
 
         if (closed) return false
-
         if (initialized) return true
 
         var api: TessBaseAPI? = null
@@ -113,7 +121,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             )
 
             if (!tessdata.exists()) {
-
                 check(tessdata.mkdirs()) {
                     "Cannot create OCR directory"
                 }
@@ -142,7 +149,6 @@ class OcrEngine(context: Context) : AutoCloseable {
 
                             temporary.outputStream()
                                 .use { output ->
-
                                     input.copyTo(output)
                                 }
                         }
@@ -190,7 +196,7 @@ class OcrEngine(context: Context) : AutoCloseable {
 
             Log.i(
                 TAG,
-                "Regional finance OCR initialized"
+                "OCR initialized"
             )
 
             true
@@ -358,7 +364,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             count += histogram[value]
 
             if (count > cutoff) {
-
                 low = value
                 break
             }
@@ -371,7 +376,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             count += histogram[value]
 
             if (count > cutoff) {
-
                 high = value
                 break
             }
@@ -384,7 +388,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         var darkPixels = 0
 
         for (gray in pixels) {
-
             if (gray < 128) {
                 darkPixels++
             }
@@ -424,7 +427,9 @@ class OcrEngine(context: Context) : AutoCloseable {
         bitmap: Bitmap,
         zone: Zone,
         contrast: Boolean = true,
-        scale: Int = SCALE
+        scale: Int = SCALE,
+        pageSegMode: Int =
+            TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
     ): GameRecognizer.TextBlock? {
 
         val bounds = getZoneRect(
@@ -479,10 +484,7 @@ class OcrEngine(context: Context) : AutoCloseable {
                 }
             }
 
-            api.setPageSegMode(
-                TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
-            )
-
+            api.setPageSegMode(pageSegMode)
             api.setImage(image)
 
             val text = (
@@ -571,13 +573,10 @@ class OcrEngine(context: Context) : AutoCloseable {
                 timestamp
             )
 
-        // Исправлено: дополнительно проверяем валюту.
         if (
             originalResult.balance != null &&
-            originalResult.bet != null &&
-            originalResult.currency != null
+            originalResult.bet != null
         ) {
-
             return originalBlocks
         }
 
@@ -699,7 +698,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         }
 
         if (!initialized && !initialize()) {
-
             failedFrames++
             return null
         }
@@ -725,6 +723,21 @@ class OcrEngine(context: Context) : AutoCloseable {
             blocks.addAll(
                 financeBlocks
             )
+
+            // Поиск отдельных надписей на игровом поле.
+            val gameBlock = recognizeZone(
+                api,
+                bitmap,
+                gameZone,
+                contrast = true,
+                scale = 2,
+                pageSegMode =
+                    TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+            )
+
+            if (gameBlock != null) {
+                blocks.add(gameBlock)
+            }
 
             val winBlock = recognizeZone(
                 api,
