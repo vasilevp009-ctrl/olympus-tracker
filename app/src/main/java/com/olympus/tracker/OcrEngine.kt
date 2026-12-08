@@ -25,7 +25,6 @@ class OcrEngine(context: Context) : AutoCloseable {
     private var lastError: String? = null
 
     companion object {
-
         private const val TAG = "OlympusOCR"
         private const val LANGUAGE = "rus+eng"
         private const val SCALE = 3
@@ -95,13 +94,9 @@ class OcrEngine(context: Context) : AutoCloseable {
     @Synchronized
     fun initialize(): Boolean {
 
-        if (closed) {
-            return false
-        }
+        if (closed) return false
 
-        if (initialized) {
-            return true
-        }
+        if (initialized) return true
 
         var api: TessBaseAPI? = null
 
@@ -406,7 +401,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             ).coerceIn(0, 255)
 
             if (invert) {
-
                 gray = 255 - gray
             }
 
@@ -577,9 +571,11 @@ class OcrEngine(context: Context) : AutoCloseable {
                 timestamp
             )
 
+        // Исправлено: дополнительно проверяем валюту.
         if (
             originalResult.balance != null &&
-            originalResult.bet != null
+            originalResult.bet != null &&
+            originalResult.currency != null
         ) {
 
             return originalBlocks
@@ -612,7 +608,6 @@ class OcrEngine(context: Context) : AutoCloseable {
         >()
 
         if (original != null) {
-
             blocks.add(original)
         }
 
@@ -700,7 +695,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             bitmap.width < 2 ||
             bitmap.height < 2
         ) {
-
             return null
         }
 
@@ -741,7 +735,6 @@ class OcrEngine(context: Context) : AutoCloseable {
             )
 
             if (winBlock != null) {
-
                 blocks.add(winBlock)
             }
 
