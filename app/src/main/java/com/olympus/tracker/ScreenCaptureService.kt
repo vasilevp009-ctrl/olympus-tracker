@@ -74,6 +74,86 @@ class ScreenCaptureService : Service() {
     private var lastPublish = 0L
     private var spinStartedAt = 0L
 
+    // Finance snapshots are owned by the analysis worker.
+    private data class FinanceSpin(
+        val number: Long,
+        val start: Long,
+        var end: Long = Long.MAX_VALUE,
+        var id: Long = 0L,
+        var before: GameRecognizer.GameFrame? = null,
+        var after: GameRecognizer.GameFrame? = null,
+        val bets: MutableSet<java.math.BigDecimal> = mutableSetOf(),
+        var currency: String? = null,
+        var conflict: Boolean = false,
+        var persisted: Boolean = false
+    )
+
+    private val financeSpins = mutableListOf<FinanceSpin>()
+    private var idleFinance: GameRecognizer.GameFrame? = null
+    private var idleFinanceNumber = -1L
+    private var activeFinance: FinanceSpin? = null
+
+    private fun acceptFinance(frame: GameRecognizer.GameFrame, captured: Long, idle: Boolean, number: Long) {
+        if (frame.currency == null) return
+        if (idle && frame.balance != null && frame.bet != null) {
+            idleFinance = frame
+            idleFinanceNumber = number
+            // Idle frame belongs to the completed spin, and can be the
+            // baseline for the next one, even if OCR returned late.
+            financeSpins.lastOrNull { it.number == number && captured >= it.end }?.let {
+                if (it.after == null && captured - it.end <= 2500L) {
+                    it.after = frame
+                    mergeFinance(it, frame)
+                    persistFinance(it)
+                }
+            }
+            financeSpins.firstOrNull { it.number == number + 1 && captured < it.start && it.start - captured <= 2500L }?.let {
+                if (it.before == null || frame.timestamp > it.before!!.timestamp) {
+                    it.before = frame
+                    mergeFinance(it, frame)
+                    persistFinance(it)
+                }
+            }
+        } else if (!idle) {
+            financeSpins.lastOrNull { it.number == number && captured >= it.start && captured < it.end }?.let {
+                mergeFinance(it, frame)
+                persistFinance(it)
+            }
+        }
+    }
+
+    private fun mergeFinance(spin: FinanceSpin, frame: GameRecognizer.GameFrame) {
+        val currency = frame.currency ?: return
+        if (spin.currency != null && spin.currency != currency) spin.conflict = true
+        else spin.currency = currency
+        frame.bet?.let { spin.bets.add(it.stripTrailingZeros()) }
+    }
+
+    private fun persistFinance(spin: FinanceSpin) {
+        if (spin.id <= 0L || spin.conflict || spin.bets.size != 1 || spin.persisted || spin.after == null) return
+        val bet = spin.bets.single()
+        val before = spin.before?.balance
+        val after = spin.after?.balance
+        val observedWin = spin.after?.win
+        val win = if (before != null && after != null && observedWin != null &&
+            before.subtract(bet).add(observedWin).compareTo(after) == 0) observedWin else null
+        try {
+            val updated = storage?.updateSpinFinance(
+                sessionId = sessionId,
+                spinId = spin.id,
+                bet = bet,
+                win = win,
+                balanceBefore = before,
+                balanceAfter = after,
+                currency = spin.currency
+            ) ?: false
+            if (updated) spin.persisted = true
+            if (updated) writeLog("DATABASE_FINANCE | SPIN_ID=${spin.id} | BET=$bet | BEFORE=$before | AFTER=$after")
+        } catch (e: Exception) {
+            registerStorageError(e)
+        }
+    }
+
     private var spinActive = false
     private var armed = false
 
@@ -215,6 +295,11 @@ class ScreenCaptureService : Service() {
             )
 
             savedSpins++
+            activeFinance?.let {
+                it.id = spinId
+                it.end = SystemClock.elapsedRealtime()
+                persistFinance(it)
+            }
 
             writeLog(
                 "DATABASE_SPIN | " +
@@ -427,6 +512,10 @@ class ScreenCaptureService : Service() {
         }
 
         val timestamp = System.currentTimeMillis()
+        val captured = now
+        val capturedIdle = !spinActive && gameState == "ОЖИДАНИЕ"
+        val capturedActive = spinActive && gameState == "ВРАЩЕНИЕ"
+        val capturedNumber = if (capturedActive) spinCount + 1 else spinCount
 
         val accepted = ocrWorker.post {
             try {
@@ -455,6 +544,11 @@ class ScreenCaptureService : Service() {
 
                     if (result != null) {
                         ocrProcessed++
+                        if (capturedIdle || capturedActive) {
+                            worker.post {
+                                if (!stopping) acceptFinance(result, captured, capturedIdle, capturedNumber)
+                            }
+                        }
 
                         val text = result.rawText
                             .toString()
@@ -832,6 +926,8 @@ class ScreenCaptureService : Service() {
             armed = false
             lastEvent = "Вращение сброшено"
             writeLog("SPIN_TIMEOUT")
+            activeFinance?.let { financeSpins.remove(it) }
+            activeFinance = null
         }
 
         if (detected == candidateState) {
@@ -871,6 +967,8 @@ class ScreenCaptureService : Service() {
                         saveDetectedSpin(duration)
 
                     } else {
+                        activeFinance?.let { financeSpins.remove(it) }
+                        activeFinance = null
                         lastEvent =
                             "Неверная длительность"
 
@@ -889,6 +987,18 @@ class ScreenCaptureService : Service() {
                     armed = false
                     spinActive = true
                     spinStartedAt = now
+                    val finance = FinanceSpin(spinCount + 1, now)
+                    // A previous idle snapshot is accepted only through
+                    // its recorded spin number in acceptFinance.
+                    val previous = idleFinance
+                    if (previous != null && idleFinanceNumber == spinCount && System.currentTimeMillis() - previous.timestamp in 0L..2500L) {
+                        finance.before = previous
+                        mergeFinance(finance, previous)
+                    }
+                    idleFinance = null
+                    activeFinance = finance
+                    financeSpins.add(finance)
+                    if (financeSpins.size > 32) financeSpins.removeAt(0)
 
                     lastEvent = "Начало вращения"
 
