@@ -150,6 +150,15 @@ class GameRecognizer {
     private val currencyMarkerPattern =
         Regex(currencyPattern)
 
+    private val spacesPattern =
+        Regex("""[ \t]+""")
+
+    private val wordPattern =
+        Regex("""[\p{L}\d]{5,12}""")
+
+    private val strictAmountPattern =
+        Regex("""\d+\.\d{2}""")
+
     private val freeSpinLabels = listOf(
         "FREE SPINS",
         "FREE SPIN",
@@ -217,9 +226,7 @@ class GameRecognizer {
         val money = extractMoneyValues(ordered)
 
         val balance = money[MoneyType.BALANCE]
-
         val bet = money[MoneyType.BET]
-
         val win = money[MoneyType.WIN]
 
         val currencies = listOfNotNull(
@@ -278,7 +285,6 @@ class GameRecognizer {
             validFractions.singleOrNull()
 
         val remaining = counter?.first
-
         val total = counter?.second
 
         val freeSpinText =
@@ -403,7 +409,7 @@ class GameRecognizer {
             .replace('\u00A0', ' ')
             .replace('\u202F', ' ')
             .replace('Ё', 'Е')
-            .replace(Regex("""[ \t]+"""), " ")
+            .replace(spacesPattern, " ")
             .trim()
     }
 
@@ -493,6 +499,14 @@ class GameRecognizer {
                     .replace(" ", "")
                     .replace(',', '.')
             }
+
+        if (
+            !strictAmountPattern.matches(
+                normalizedAmount
+            )
+        ) {
+            return null
+        }
 
         val amount =
             normalizedAmount.toBigDecimalOrNull()
@@ -669,13 +683,9 @@ class GameRecognizer {
             )
         }
 
-        val wordPattern =
-            Regex("""[\p{L}\d]{5,12}""")
-
         for (match in wordPattern.findAll(line)) {
 
             val start = match.range.first
-
             val end = match.range.last + 1
 
             if (
@@ -747,6 +757,94 @@ class GameRecognizer {
         }
     }
 
+    // VERSION 67
+    //
+    // Проверяем геометрию полной
+    // финансовой области OcrEngine.
+    //
+    // FINANCE:
+    // left   = 0.02
+    // top    = 0.775
+    // right  = 0.98
+    // bottom = 0.803
+    //
+    // Резервное распознавание без подписей
+    // разрешено только для этой области.
+
+    private fun isFinanceRow(
+        bounds: Rect
+    ): Boolean {
+
+        val width = bounds.width()
+        val height = bounds.height()
+
+        if (
+            width <= 0 ||
+            height <= 0
+        ) {
+            return false
+        }
+
+        val estimatedScreenWidth =
+            bounds.right.toDouble() / 0.98
+
+        val estimatedScreenHeight =
+            bounds.bottom.toDouble() / 0.803
+
+        if (
+            estimatedScreenWidth <= 0.0 ||
+            estimatedScreenHeight <= 0.0
+        ) {
+            return false
+        }
+
+        val leftRatio =
+            bounds.left / estimatedScreenWidth
+
+        val topRatio =
+            bounds.top / estimatedScreenHeight
+
+        val widthRatio =
+            width / estimatedScreenWidth
+
+        val heightRatio =
+            height / estimatedScreenHeight
+
+        val screenRatio =
+            estimatedScreenHeight /
+                estimatedScreenWidth
+
+        return leftRatio in 0.015..0.025 &&
+            topRatio in 0.770..0.780 &&
+            widthRatio in 0.950..0.970 &&
+            heightRatio in 0.024..0.032 &&
+            screenRatio in 1.5..3.0
+    }
+
+    private fun sameMoney(
+        first: MoneyValue,
+        second: MoneyValue
+    ): Boolean {
+
+        return first.currency == second.currency &&
+            first.amount.compareTo(
+                second.amount
+            ) == 0
+    }
+
+    private fun uniqueMoney(
+        values: List<MoneyValue>
+    ): List<MoneyValue> {
+
+        return values.distinctBy {
+
+            it.currency + ":" +
+                it.amount
+                    .stripTrailingZeros()
+                    .toPlainString()
+        }
+    }
+
     private fun extractMoneyValues(
         blocks: List<TextBlock>
     ): Map<MoneyType, MoneyValue> {
@@ -757,9 +855,10 @@ class GameRecognizer {
                 MutableList<MoneyValue>
             >()
 
-        val lines = blocks.flatMap {
-            normalize(it.text).lines()
-        }
+        val regionalPairs =
+            mutableListOf<
+                Pair<MoneyValue, MoneyValue>
+            >()
 
         fun addCandidate(
             type: MoneyType,
@@ -780,184 +879,360 @@ class GameRecognizer {
                 .add(value)
         }
 
-        for (line in lines) {
+        for (block in blocks) {
 
-            if (isPurchaseText(line)) {
-                continue
-            }
+            val financeRow =
+                isFinanceRow(block.bounds)
 
-            val tokens =
-                findMoneyTokens(line)
+            val lines =
+                normalize(block.text).lines()
 
-            if (tokens.isEmpty()) {
-                continue
-            }
+            for (line in lines) {
 
-            val labels =
-                findLabels(line)
+                if (
+                    line.isBlank() ||
+                    isPurchaseText(line)
+                ) {
+                    continue
+                }
 
-            for (index in labels.indices) {
+                val tokens =
+                    findMoneyTokens(line)
 
-                val label =
-                    labels[index]
+                if (tokens.isEmpty()) {
+                    continue
+                }
 
-                val end =
-                    if (index + 1 < labels.size) {
+                val labels =
+                    findLabels(line)
 
-                        labels[index + 1].start
+                // Основной алгоритм:
+                // распознавание по подписям.
 
-                    } else {
+                for (index in labels.indices) {
 
-                        line.length
+                    val label =
+                        labels[index]
+
+                    val end =
+                        if (
+                            index + 1 < labels.size
+                        ) {
+
+                            labels[index + 1].start
+
+                        } else {
+
+                            line.length
+                        }
+
+                    val matching = tokens.filter {
+
+                        it.start >= label.end &&
+                            it.end <= end
                     }
 
-                val matching = tokens.filter {
+                    if (matching.size != 1) {
+                        continue
+                    }
 
-                    it.start >= label.end &&
-                        it.end <= end
+                    val token =
+                        matching.first()
+
+                    val gap = line.substring(
+                        label.end,
+                        token.start
+                    ).trim(
+                        ' ',
+                        ':',
+                        '=',
+                        '|',
+                        '-',
+                        '—'
+                    )
+
+                    if (gap.isNotEmpty()) {
+                        continue
+                    }
+
+                    addCandidate(
+                        label.type,
+                        token.value
+                    )
                 }
 
-                if (matching.size != 1) {
+                // Для пары баланс / ставка
+                // нужны ровно две денежные суммы.
+
+                if (tokens.size != 2) {
                     continue
                 }
 
-                val token =
-                    matching.first()
+                val markers =
+                    currencyMarkerPattern
+                        .findAll(line)
+                        .count()
 
-                val gap = line.substring(
-                    label.end,
-                    token.start
-                ).trim(
-                    ' ',
-                    ':',
-                    '=',
-                    '|',
-                    '-',
-                    '—'
-                )
-
-                if (gap.isNotEmpty()) {
+                if (markers != 2) {
                     continue
                 }
 
-                addCandidate(
-                    label.type,
-                    token.value
-                )
-            }
+                val first = tokens[0]
+                val second = tokens[1]
 
-            if (tokens.size != 2) {
-                continue
-            }
+                if (
+                    first.value.currency !=
+                        second.value.currency ||
+                    second.value.amount <=
+                        BigDecimal.ZERO
+                ) {
+                    continue
+                }
 
-            val markers =
-                currencyMarkerPattern
-                    .findAll(line)
-                    .count()
+                val before =
+                    line.substring(
+                        0,
+                        first.start
+                    )
 
-            if (markers != 2) {
-                continue
-            }
+                val between =
+                    line.substring(
+                        first.end,
+                        second.start
+                    )
 
-            val first = tokens[0]
+                val after =
+                    line.substring(second.end)
 
-            val second = tokens[1]
+                val beforeLabels =
+                    findLabels(before)
 
-            if (
-                first.value.currency !=
-                    second.value.currency ||
-                second.value.amount <=
-                    BigDecimal.ZERO
-            ) {
-                continue
-            }
+                val betweenLabels =
+                    findLabels(between)
 
-            val before =
-                line.substring(
-                    0,
-                    first.start
-                )
+                val afterLabels =
+                    findLabels(after)
 
-            val between =
-                line.substring(
-                    first.end,
-                    second.start
-                )
+                if (
+                    beforeLabels.any {
+                        it.type == MoneyType.WIN ||
+                            it.type == MoneyType.BET
+                    }
+                ) {
+                    continue
+                }
 
-            val after =
-                line.substring(second.end)
+                if (
+                    betweenLabels.any {
+                        it.type != MoneyType.BET
+                    }
+                ) {
+                    continue
+                }
 
-            val beforeLabels =
-                findLabels(before)
+                if (afterLabels.isNotEmpty()) {
+                    continue
+                }
 
-            val betweenLabels =
-                findLabels(between)
-
-            val afterLabels =
-                findLabels(after)
-
-            if (
-                beforeLabels.any {
-                    it.type == MoneyType.WIN ||
+                val hasBetLabel =
+                    betweenLabels.any {
                         it.type == MoneyType.BET
+                    }
+
+                val hasBalanceLabel =
+                    beforeLabels.any {
+                        it.type == MoneyType.BALANCE
+                    }
+
+                // Сохраняем старый алгоритм,
+                // если есть хотя бы одна подпись.
+
+                if (
+                    hasBetLabel ||
+                    hasBalanceLabel
+                ) {
+
+                    addCandidate(
+                        MoneyType.BALANCE,
+                        first.value
+                    )
+
+                    addCandidate(
+                        MoneyType.BET,
+                        second.value
+                    )
+
+                    continue
                 }
-            ) {
-                continue
-            }
 
-            if (
-                betweenLabels.any {
-                    it.type != MoneyType.BET
-                }
-            ) {
-                continue
-            }
+                // Новый резервный алгоритм V67.
+                //
+                // Обе подписи могут быть
+                // повреждены OCR.
+                //
+                // Принимаем пару только
+                // из полной финансовой строки.
 
-            if (afterLabels.isNotEmpty()) {
-                continue
-            }
-
-            val hasBetLabel =
-                betweenLabels.any {
-                    it.type == MoneyType.BET
+                if (!financeRow) {
+                    continue
                 }
 
-            val hasBalanceLabel =
-                beforeLabels.any {
-                    it.type == MoneyType.BALANCE
+                // Для резервного распознавания
+                // используем только суммы
+                // с явным десятичным разделителем.
+                //
+                // Не восстанавливаем пропущенные
+                // точки или запятые без подписей.
+
+                val firstText =
+                    line.substring(
+                        first.start,
+                        first.end
+                    )
+
+                val secondText =
+                    line.substring(
+                        second.start,
+                        second.end
+                    )
+
+                val firstExplicit =
+                    firstText.contains('.') ||
+                        firstText.contains(',')
+
+                val secondExplicit =
+                    secondText.contains('.') ||
+                        secondText.contains(',')
+
+                if (
+                    !firstExplicit ||
+                    !secondExplicit
+                ) {
+                    continue
                 }
 
-            if (
-                !hasBetLabel &&
-                !hasBalanceLabel
-            ) {
-                continue
+                // Не принимаем отрицательные
+                // или явно неоднозначные суммы.
+
+                if (
+                    before.trimEnd().endsWith("-") ||
+                    before.trimEnd().endsWith("−") ||
+                    between.trimEnd().endsWith("-") ||
+                    between.trimEnd().endsWith("−")
+                ) {
+                    continue
+                }
+
+                // После ставки не должно быть
+                // дополнительных числовых значений.
+
+                if (after.any { it.isDigit() }) {
+                    continue
+                }
+
+                regionalPairs.add(
+                    first.value to second.value
+                )
             }
-
-            addCandidate(
-                MoneyType.BALANCE,
-                first.value
-            )
-
-            addCandidate(
-                MoneyType.BET,
-                second.value
-            )
         }
 
+        // Резервная пара должна быть единственной.
+        // Несогласованные данные не подставляем.
+
+        val uniquePairs =
+            regionalPairs.distinctBy { pair ->
+
+                pair.first.currency + ":" +
+                    pair.first.amount
+                        .stripTrailingZeros()
+                        .toPlainString() + ":" +
+                    pair.second.currency + ":" +
+                    pair.second.amount
+                        .stripTrailingZeros()
+                        .toPlainString()
+            }
+
+        val regionalPair =
+            uniquePairs.singleOrNull()
+
+        if (regionalPair != null) {
+
+            val regionalBalance =
+                regionalPair.first
+
+            val regionalBet =
+                regionalPair.second
+
+            val knownBalances =
+                candidates[MoneyType.BALANCE]
+                    .orEmpty()
+
+            val knownBets =
+                candidates[MoneyType.BET]
+                    .orEmpty()
+
+            val knownWins =
+                candidates[MoneyType.WIN]
+                    .orEmpty()
+
+            val balanceAgrees =
+                knownBalances.all {
+
+                    sameMoney(
+                        it,
+                        regionalBalance
+                    )
+                }
+
+            val betAgrees =
+                knownBets.all {
+
+                    sameMoney(
+                        it,
+                        regionalBet
+                    )
+                }
+
+            val currencyAgrees =
+                knownWins.all {
+
+                    it.currency ==
+                        regionalBalance.currency
+                }
+
+            if (
+                balanceAgrees &&
+                betAgrees &&
+                currencyAgrees
+            ) {
+
+                addCandidate(
+                    MoneyType.BALANCE,
+                    regionalBalance
+                )
+
+                addCandidate(
+                    MoneyType.BET,
+                    regionalBet
+                )
+            }
+        }
+
+        // Финальная проверка.
+        //
+        // Если несколько источников дают
+        // разные значения, поле остаётся null.
+
         val result =
-            mutableMapOf<MoneyType, MoneyValue>()
+            mutableMapOf<
+                MoneyType,
+                MoneyValue
+            >()
 
         for ((type, values) in candidates) {
 
             val unique =
-                values.distinctBy {
-
-                    it.currency + ":" +
-                        it.amount
-                            .stripTrailingZeros()
-                            .toPlainString()
-                }
+                uniqueMoney(values)
 
             if (unique.size == 1) {
 
