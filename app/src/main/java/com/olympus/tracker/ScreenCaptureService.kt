@@ -262,9 +262,7 @@ class ScreenCaptureService : Service() {
         writeLog("OCR_ERROR | $message")
     }
 
-    // Сборка 48:
     // Быстрое копирование изображения для OCR.
-    // Учитываются размеры экрана и отступы строк.
 
     private fun createOcrBitmap(image: Image): Bitmap {
 
@@ -348,9 +346,6 @@ class ScreenCaptureService : Service() {
             return createOcrBitmapFallback(image)
         }
     }
-
-    // Резервный метод из предыдущей сборки.
-    // Используется при несовместимом формате буфера.
 
     private fun createOcrBitmapFallback(
         image: Image
@@ -1058,10 +1053,11 @@ class ScreenCaptureService : Service() {
                     } catch (e: Exception) {
                         registerError(e)
 
+                        // Не сбрасываем активный спин
+                        // из-за временной ошибки одного кадра.
                         gameState = "ОШИБКА АНАЛИЗА"
                         stableFrames = 0
-                        spinActive = false
-                        armed = false
+                        candidateState = "НЕ ОПРЕДЕЛЕНО"
                     }
 
                     publishLiveData()
@@ -1106,9 +1102,10 @@ class ScreenCaptureService : Service() {
             if (!stopping) {
                 registerError(e)
 
+                // Ошибка кадра не должна завершать спин.
                 gameState = "ОШИБКА КАДРА"
-                spinActive = false
-                armed = false
+                stableFrames = 0
+                candidateState = "НЕ ОПРЕДЕЛЕНО"
 
                 publishLiveData(true)
             }
