@@ -1,9 +1,11 @@
+
 package com.olympus.tracker
 
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.math.BigDecimal
 
 class SessionStorage(context: Context) :
     SQLiteOpenHelper(
@@ -121,7 +123,7 @@ class SessionStorage(context: Context) :
         oldVersion: Int,
         newVersion: Int
     ) {
-        // Future migrations will preserve existing data.
+        // Existing database is preserved.
     }
 
     fun startSession(
@@ -168,11 +170,19 @@ class SessionStorage(context: Context) :
         }
     }
 
+    // V68: financial fields are optional.
+    // Old saveSpin calls remain compatible.
+
     fun saveSpin(
         sessionId: Long,
         spinNumber: Long,
         duration: Long,
-        endedAt: Long = System.currentTimeMillis()
+        endedAt: Long = System.currentTimeMillis(),
+        bet: BigDecimal? = null,
+        win: BigDecimal? = null,
+        balanceBefore: BigDecimal? = null,
+        balanceAfter: BigDecimal? = null,
+        currency: String? = null
     ): Long {
 
         require(sessionId > 0L)
@@ -185,12 +195,23 @@ class SessionStorage(context: Context) :
 
         try {
 
+            checkCurrency(
+                db,
+                sessionId,
+                currency
+            )
+
             val values = ContentValues().apply {
                 put("session_id", sessionId)
                 put("spin_number", spinNumber)
                 put("started_at", endedAt - duration)
                 put("ended_at", endedAt)
                 put("duration_ms", duration)
+
+                putMoney("bet", bet)
+                putMoney("win", win)
+                putMoney("balance_before", balanceBefore)
+                putMoney("balance_after", balanceAfter)
             }
 
             val id = db.insertOrThrow(
@@ -217,6 +238,11 @@ class SessionStorage(context: Context) :
                 "Session is not active"
             }
 
+            refreshSessionBalances(
+                db,
+                sessionId
+            )
+
             db.setTransactionSuccessful()
 
             return id
@@ -224,6 +250,191 @@ class SessionStorage(context: Context) :
         } finally {
             db.endTransaction()
         }
+    }
+
+    // V68: allows delayed OCR results to be
+    // attached to an existing spin by its ID.
+
+    fun updateSpinFinance(
+        sessionId: Long,
+        spinId: Long,
+        bet: BigDecimal? = null,
+        win: BigDecimal? = null,
+        balanceBefore: BigDecimal? = null,
+        balanceAfter: BigDecimal? = null,
+        currency: String? = null
+    ): Boolean {
+
+        require(sessionId > 0L)
+        require(spinId > 0L)
+
+        val values = ContentValues().apply {
+            putMoney("bet", bet)
+            putMoney("win", win)
+            putMoney("balance_before", balanceBefore)
+            putMoney("balance_after", balanceAfter)
+        }
+
+        if (values.size() == 0) {
+            return false
+        }
+
+        val db = writableDatabase
+
+        db.beginTransaction()
+
+        try {
+
+            checkCurrency(
+                db,
+                sessionId,
+                currency
+            )
+
+            val updated = db.update(
+                "spins",
+                values,
+                "id = ? AND session_id = ?",
+                arrayOf(
+                    spinId.toString(),
+                    sessionId.toString()
+                )
+            )
+
+            if (updated != 1) {
+                return false
+            }
+
+            refreshSessionBalances(
+                db,
+                sessionId
+            )
+
+            db.setTransactionSuccessful()
+
+            return true
+
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun ContentValues.putMoney(
+        column: String,
+        value: BigDecimal?
+    ) {
+
+        if (
+            value != null &&
+            value >= BigDecimal.ZERO
+        ) {
+            put(
+                column,
+                value.toPlainString()
+            )
+        }
+    }
+
+    private fun checkCurrency(
+        db: SQLiteDatabase,
+        sessionId: Long,
+        currency: String?
+    ) {
+
+        if (currency.isNullOrBlank()) {
+            return
+        }
+
+        val existing = db.rawQuery(
+            "SELECT currency FROM sessions WHERE id = ?",
+            arrayOf(sessionId.toString())
+        ).use { cursor ->
+
+            check(cursor.moveToFirst()) {
+                "Session not found"
+            }
+
+            cursor.getString(0)
+        }
+
+        check(
+            existing == null ||
+                existing == currency
+        ) {
+            "Currency conflict"
+        }
+
+        if (existing == null) {
+
+            val values = ContentValues().apply {
+                put("currency", currency)
+            }
+
+            db.update(
+                "sessions",
+                values,
+                "id = ?",
+                arrayOf(sessionId.toString())
+            )
+        }
+    }
+
+    private fun refreshSessionBalances(
+        db: SQLiteDatabase,
+        sessionId: Long
+    ) {
+
+        val args = arrayOf(
+            sessionId.toString()
+        )
+
+        val startBalance = db.rawQuery(
+            """
+                SELECT balance_before
+                FROM spins
+                WHERE session_id = ?
+                ORDER BY spin_number ASC
+                LIMIT 1
+            """.trimIndent(),
+            args
+        ).use { cursor ->
+
+            if (cursor.moveToFirst()) {
+                cursor.getString(0)
+            } else {
+                null
+            }
+        }
+
+        val endBalance = db.rawQuery(
+            """
+                SELECT balance_after
+                FROM spins
+                WHERE session_id = ?
+                ORDER BY spin_number DESC
+                LIMIT 1
+            """.trimIndent(),
+            args
+        ).use { cursor ->
+
+            if (cursor.moveToFirst()) {
+                cursor.getString(0)
+            } else {
+                null
+            }
+        }
+
+        val values = ContentValues().apply {
+            put("start_balance", startBalance)
+            put("end_balance", endBalance)
+        }
+
+        db.update(
+            "sessions",
+            values,
+            "id = ?",
+            args
+        )
     }
 
     fun finishSession(
